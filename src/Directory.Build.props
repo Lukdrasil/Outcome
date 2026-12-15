@@ -1,7 +1,7 @@
 <Project>
   <Import Project="$([MSBuild]::GetPathOfFileAbove('Directory.Build.props', '$(MSBuildThisFileDirectory)../'))" />
   <PropertyGroup>
-    <Version>3.0.0-preview.1</Version>
+    <Version Condition="'$(Version)' == ''">3.0.0-preview.1</Version>
     <Authors>Lukáš Drábek</Authors>
     <Copyright>Copyright © 2025-2026 Lukáš Drábek</Copyright>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>

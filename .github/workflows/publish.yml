@@ -1,0 +1,47 @@
+name: Publish NuGet package
+
+# Pushing a tag publishes, and the tag is the version: v3.0.0 publishes 3.0.0.
+# A manual run only builds the package and keeps it as an artifact.
+#
+# nuget.org needs a Trusted Publishing policy for this repository and this file,
+# and the repository variable NUGET_USER with the nuget.org profile name.
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write # for NuGet/login
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 11.0.x
+      - name: Take the version from the tag
+        if: github.ref_type == 'tag'
+        run: echo "Version=${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV"
+      - run: dotnet build -c Release
+      - run: dotnet test -c Release --no-build
+      - run: dotnet pack src/Lukdrasil.Outcome -c Release --no-build
+      - uses: actions/upload-artifact@v7
+        with:
+          name: nuget-package
+          path: artifacts/
+      - name: Log in to nuget.org
+        id: login
+        if: github.event_name == 'push'
+        uses: NuGet/login@v1
+        with:
+          user: ${{ vars.NUGET_USER }}
+      - name: Publish to nuget.org
+        if: github.event_name == 'push'
+        run: dotnet nuget push 'artifacts/*.nupkg' --api-key "$NUGET_API_KEY" --source https://api.nuget.org/v3/index.json --skip-duplicate
+        env:
+          NUGET_API_KEY: ${{ steps.login.outputs.NUGET_API_KEY }}
