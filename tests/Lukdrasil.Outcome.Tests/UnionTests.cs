@@ -2,8 +2,6 @@ namespace Lukdrasil.Outcome.Tests;
 
 public class UnionTests
 {
-    private sealed record OrderError(int Number);
-
     private static string Describe(Result<int> result) => result switch
     {
         int value => $"value {value}",
@@ -20,12 +18,6 @@ public class UnionTests
         UnavailableError or FailureError => "us",
     };
 
-    private static string Describe(Result<string, OrderError> result) => result switch
-    {
-        string value => value,
-        OrderError error => $"order {error.Number}",
-    };
-
     private static string Describe(Result result) => result switch
     {
         Unit => "done",
@@ -39,10 +31,24 @@ public class UnionTests
         Assert.Equal("fields 1", Describe((Result<int>)Error.Validation("a", "m")));
         Assert.Equal("C", Describe((Result<int>)Error.Conflict("C", "d")));
         Assert.Equal(["value 5", "state", "us"], new Result<int>[] { 5, Error.Locked("C", "d"), Error.Upstream("C", "d") }.Select(Flat));
-        Assert.Equal("x", Describe(Result<string, OrderError>.Success("x")));
-        Assert.Equal("order 3", Describe(Result<string, OrderError>.Failure(new(3))));
         Assert.Equal("done", Describe(Result.Success()));
         Assert.Equal("RESULT.UNINITIALIZED", Describe(default(Result)));
+    }
+
+    [Fact]
+    public void An_absent_optional_value_is_a_success_and_matches_null()
+    {
+        static string Describe(Result<string?> result) => result switch
+        {
+            null => "absent",
+            string value => value,
+            Error error => error.Code,
+        };
+
+        Assert.True(Result<string?>.Success(null).IsSuccess);
+        Assert.Equal("absent", Describe(Result<string?>.Success(null)));
+        Assert.Equal("x", Describe("x"));
+        Assert.Equal("C", Describe(Error.Conflict("C", "d")));
     }
 
     [Fact]

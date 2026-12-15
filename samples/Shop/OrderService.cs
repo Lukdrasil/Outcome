@@ -8,48 +8,50 @@ namespace Shop;
 public sealed class OrderService
 {
     private const int Quota = 10;
+    private const int SomebodyElses = 3;
 
-    private readonly ConcurrentDictionary<int, Order> _orders = new() { [1] = new(1, "lamp", 2), [2] = new(2, "desk", 1, IsShipped: true) };
+    private readonly ConcurrentDictionary<int, Order> _orders = new()
+    {
+        [1] = new(1, "lamp", 2),
+        [2] = new(2, "desk", 1, IsShipped: true),
+        [SomebodyElses] = new(SomebodyElses, "lamp", 1),
+    };
 
     public async Task<Result<Order>> FindAsync(int id)
     {
         await Task.Yield();
-        return _orders.TryGetValue(id, out Order? order) ? order : OrderErrors.NotFound;
+        return !_orders.TryGetValue(id, out Order? order) ? OrderErrors.NotFound
+            : id == SomebodyElses ? new OtherCustomersOrder(id)
+            : order;
     }
 
-    public async Task<Result<Order>> PlaceAsync(PlaceOrder request)
-    {
-        Result valid = Result.Combine(CheckProduct(request.Product), CheckQuantity(request.Quantity));
-        if (valid is Error error)
-        {
-            return error;
-        }
-
-        if (request.Quantity > Quota)
-        {
-            return new QuotaExceeded(Quota);
-        }
-
-        await Task.Yield();
-        Order order = new(_orders.Count + 1, request.Product, request.Quantity);
-        _orders[order.Id] = order;
-        return order;
-    }
+    // Steps that can fail, one after another. The first failure ends the method.
+    public Task<Result<Order>> PlaceAsync(PlaceOrder request) =>
+        from order in Result.Combine(Product(request.Product), Quantity(request.Quantity), (product, quantity) => new Order(0, product, quantity))
+        from _ in CheckQuota(order)
+        from stock in CheckStock(order.Product)
+        from saved in SaveAsync(order)
+        select saved;
 
     public Task<Result> CancelAsync(int id) => FindAsync(id)
         .EnsureAsync(order => !order.IsShipped, OrderErrors.Shipped)
         .BindAsync(order => _orders.TryRemove(order.Id, out _) ? Result.Success() : OrderErrors.NotFound);
 
-    public Result<int, StockError> CheckStock(string product) => product switch
+    public Result<int> CheckStock(string product) => product == "desk" ? new Discontinued("lamp") : 12;
+
+    private static Result CheckQuota(Order order) => order.Quantity > Quota ? new QuotaExceeded(Quota) : Result.Success();
+
+    private async Task<Result<Order>> SaveAsync(Order order)
     {
-        "lamp" => 12,
-        "desk" => (StockError)new SoldOut(3),
-        _ => (StockError)new Discontinued("lamp"),
-    };
+        await Task.Yield();
+        order = order with { Id = _orders.Count + 1 };
+        _orders[order.Id] = order;
+        return order;
+    }
 
-    private static Result CheckProduct(string product) =>
-        string.IsNullOrWhiteSpace(product) ? Error.Validation("product", "Required.") : Result.Success();
+    private static Result<string> Product(string product) =>
+        string.IsNullOrWhiteSpace(product) ? Error.Validation("product", "Required.") : product;
 
-    private static Result CheckQuantity(int quantity) =>
-        quantity < 1 ? Error.Validation("quantity", "Must be positive.") : Result.Success();
+    private static Result<int> Quantity(int quantity) =>
+        quantity < 1 ? Error.Validation("quantity", "Must be positive.") : quantity;
 }

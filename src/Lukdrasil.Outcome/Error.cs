@@ -1,7 +1,9 @@
+using System.Collections.Frozen;
 using System.Runtime.CompilerServices;
 using System.Text;
 
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc;
 
 namespace Lukdrasil.Outcome;
 
@@ -22,6 +24,10 @@ public closed record Error(string Code, string Description) : Error.IUnionMember
     // Before Uninitialized: static fields are initialized in this order, and that error reads it.
     private static readonly IReadOnlyDictionary<string, object?> _noDetails = new Dictionary<string, object?>();
 
+    // The members of the problem response. Data under such a name would appear in the JSON twice.
+    private static readonly FrozenSet<string> _reservedNames =
+        FrozenSet.Create(StringComparer.Ordinal, "type", "title", "status", "detail", "instance", "errors", "errorCodes");
+
     // The error of default(Result): a result nobody assigned must never read as a success.
     internal static readonly Error Uninitialized =
         new FailureError("RESULT.UNINITIALIZED", "The result was never assigned (default value).");
@@ -29,10 +35,26 @@ public closed record Error(string Code, string Description) : Error.IUnionMember
     /// <summary>Data for the client, next to the code and the description. Added by <see cref="With"/>.</summary>
     public IReadOnlyDictionary<string, object?> Details { get; private init; } = _noDetails;
 
+    /// <summary>
+    /// What the client gets instead of this error; by default this error itself. The log keeps the original. An
+    /// <see cref="ErrorMappingOptions.OnError{TError}(Func{TError, HttpContext, IResult})"/> for this very type goes first; all other mapping
+    /// sees the public error. The public error of the public error is not asked.
+    /// </summary>
+    /// <example><code>protected override Error PublicError => OrderErrors.NotFound;</code></example>
+    protected internal virtual Error PublicError => this;
+
+    /// <summary>Adds data of this error to its response. Not called for a 5xx, which tells the client the code only.</summary>
+    /// <example><code>protected override void WriteTo(ProblemDetails problem) => problem.Extensions["limit"] = Limit;</code></example>
+    protected internal virtual void WriteTo(ProblemDetails problem)
+    {
+    }
+
     /// <summary>Adds data for the client. The response carries it under this name.</summary>
+    /// <exception cref="ArgumentException">The problem response has a member of that name, for example <c>status</c>.</exception>
     /// <example><code>return Error.RateLimited("ORDER.QUOTA", "Too many pieces.").With("limit", 10);</code></example>
-    public Error With(string name, object? value) =>
-        this with { Details = new Dictionary<string, object?>(Details, StringComparer.Ordinal) { [name] = value } };
+    public Error With(string name, object? value) => _reservedNames.Contains(name)
+        ? throw new ArgumentException($"'{name}' is a member of the problem response. Use another name.", nameof(name))
+        : this with { Details = new Dictionary<string, object?>(Details, StringComparer.Ordinal) { [name] = value } };
 
     /// <summary>
     /// This error as a response, for a handler that returns <see cref="IResult"/>. A handler that returns a result does not need it.

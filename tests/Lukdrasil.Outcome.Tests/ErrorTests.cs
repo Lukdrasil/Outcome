@@ -57,6 +57,17 @@ public class ErrorTests
         Assert.Contains("until = 5", changed.ToString(), StringComparison.Ordinal);
     }
 
+    // The response had the member twice.
+    [Theory]
+    [InlineData("status")]
+    [InlineData("errors")]
+    public void With_rejects_the_members_of_the_problem_response(string name) =>
+        Assert.Throws<ArgumentException>(() => Error.Conflict("C", "d").With(name, 5));
+
+    [Fact]
+    public void Validation_error_prints_its_fields() =>
+        Assert.Contains("name: Required.", Error.Validation("name", "Required.").ToString(), StringComparison.Ordinal);
+
     [Fact]
     public void Validation_error_needs_a_field() =>
         Assert.Throws<ArgumentException>(() => Error.Validation([]));

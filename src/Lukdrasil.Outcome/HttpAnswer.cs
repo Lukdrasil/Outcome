@@ -22,33 +22,29 @@ internal static partial class HttpAnswer
     {
         IResult answer = value switch
         {
-            Unit => TypedResults.NoContent(),
+            // Null is a success of a Result<string?>: the optional value is absent.
+            Unit or null => TypedResults.NoContent(),
             IResult result => result,
             _ => TypedResults.Ok(value),
         };
         return answer.ExecuteAsync(httpContext);
     }
 
-    public static Task WriteErrorAsync(object error, HttpContext httpContext)
+    public static Task WriteErrorAsync(Error error, HttpContext httpContext)
     {
         List<ErrorMappingOptions> mappings =
             Mappings(httpContext.RequestServices, httpContext.GetEndpoint()?.Metadata.GetOrderedMetadata<ErrorMappingOptions>() ?? []);
 
-        for (int i = mappings.Count - 1; i >= 0; i--)
-        {
-            if (mappings[i].TryHandle(error, httpContext, out IResult? answer))
-            {
-                return answer.ExecuteAsync(httpContext);
-            }
-        }
-
-        return error is Error known
-            ? DefaultAnswer(known, mappings, httpContext).ExecuteAsync(httpContext)
-            : throw MissingHandler(error.GetType());
+        Error shown = error.PublicError;
+        // A handler for a whole kind must not see what the error hides; only one for this very type knows about it.
+        IResult answer = (ReferenceEquals(shown, error) ? null : Handle(error, exactTypeOnly: true, mappings, httpContext))
+            ?? Handle(shown, exactTypeOnly: false, mappings, httpContext)
+            ?? DefaultAnswer(shown, error, mappings, httpContext);
+        return answer.ExecuteAsync(httpContext);
     }
 
-    /// <summary>Describes the success response to OpenAPI, and rejects an error type that nothing can answer.</summary>
-    public static void Describe<T, TError>(MethodInfo method, EndpointBuilder endpoint)
+    /// <summary>Describes the success response to OpenAPI, and says that any other response is a problem.</summary>
+    public static void Describe<T>(MethodInfo method, EndpointBuilder endpoint)
     {
         if (typeof(T) == typeof(Unit))
         {
@@ -63,14 +59,8 @@ internal static partial class HttpAnswer
             endpoint.Metadata.Add(new ProducesResponseTypeMetadata(StatusCodes.Status200OK, typeof(T), ["application/json"]));
         }
 
-        if (!typeof(Error).IsAssignableFrom(typeof(TError)))
-        {
-            // The groups add their metadata after this method. A filter factory runs once they have, still before any request.
-            endpoint.FilterFactories.Add((_, next) =>
-                Mappings(endpoint.ApplicationServices, endpoint.Metadata.OfType<ErrorMappingOptions>()).Exists(o => o.Handles(typeof(TError)))
-                    ? next
-                    : throw MissingHandler(typeof(TError)));
-        }
+        // It shows as application/json: ASP.NET would add a content type given here to the success response as well.
+        endpoint.Metadata.Add(new ProducesDefaultResponseTypeAttribute(typeof(ProblemDetails)));
     }
 
     /// <summary>Announces the status of an error to OpenAPI, after the mapping of the groups and the application is known.</summary>
@@ -94,33 +84,58 @@ internal static partial class HttpAnswer
     private static void Populate<T>(MethodInfo method, EndpointBuilder endpoint) where T : IEndpointMetadataProvider =>
         T.PopulateMetadata(method, endpoint);
 
-    private static InvalidOperationException MissingHandler(Type errorType) => new(
-        $"No HTTP mapping for the error type '{errorType}'. Register one on the endpoint or its group: "
-        + $"WithErrorMapping(o => o.OnError<{errorType.Name}>(...)).");
-
-    private static IResult DefaultAnswer(Error error, List<ErrorMappingOptions> mappings, HttpContext httpContext)
+    private static IResult? Handle(Error error, bool exactTypeOnly, List<ErrorMappingOptions> mappings, HttpContext httpContext)
     {
-        int status = StatusOf(error.GetType(), mappings);
-        ProblemDetails problem = error is InvalidError { Fields.Count: > 0 } invalid ? Validation(invalid) : new ProblemDetails();
+        for (int i = mappings.Count - 1; i >= 0; i--)
+        {
+            if (mappings[i].TryHandle(error, exactTypeOnly, httpContext, out IResult? answer))
+            {
+                return answer;
+            }
+        }
+
+        return null;
+    }
+
+    private static IResult DefaultAnswer(Error shown, Error original, List<ErrorMappingOptions> mappings, HttpContext httpContext)
+    {
+        int status = StatusOf(shown.GetType(), mappings);
+        ProblemDetails problem = Problem(shown, status, mappings);
+        if (!IsServerError(status) && problem.Status is { } changed && IsServerError(changed))
+        {
+            // The change made it our own failure. Start again, so that nothing written for a client error stays in.
+            problem = Problem(shown, changed, mappings);
+        }
+
+        status = problem.Status ?? status;
+        // What the client does not learn from the response must be in the log of a production application.
+        LogLevel level = IsServerError(status) ? LogLevel.Error : ReferenceEquals(shown, original) ? LogLevel.Debug : LogLevel.Information;
+        LogAnswer(
+            httpContext.RequestServices.GetRequiredService<ILoggerFactory>().CreateLogger("Lukdrasil.Outcome"),
+            level, status, original.Code, original);
+        return TypedResults.Problem(problem);
+    }
+
+    private static ProblemDetails Problem(Error error, int status, List<ErrorMappingOptions> mappings)
+    {
+        // What we say about our own failure may name hosts, paths or tables. It belongs to the log.
+        bool isPublic = !IsServerError(status);
+        ProblemDetails problem = isPublic && error is InvalidError { Fields.Count: > 0 } invalid ? Validation(invalid) : new ProblemDetails();
         problem.Status = status;
         problem.Title = string.IsNullOrWhiteSpace(error.Code) ? ReasonPhrases.GetReasonPhrase(status) : error.Code;
-        // What we say about our own failure may name hosts, paths or tables. It belongs to the log.
-        if (!IsServerError(status))
+        if (isPublic)
         {
             problem.Detail = error.Description;
             foreach ((string name, object? value) in error.Details)
             {
                 problem.Extensions[name] = value;
             }
+
+            error.WriteTo(problem);
         }
 
         mappings.ForEach(m => m.Customize(error, problem));
-
-        status = problem.Status ?? status;
-        LogAnswer(
-            httpContext.RequestServices.GetRequiredService<ILoggerFactory>().CreateLogger("Lukdrasil.Outcome"),
-            IsServerError(status) ? LogLevel.Error : LogLevel.Debug, status, error.Code, error.Description);
-        return TypedResults.Problem(problem);
+        return problem;
     }
 
     private static bool IsServerError(int status) => status >= StatusCodes.Status500InternalServerError;
@@ -145,18 +160,25 @@ internal static partial class HttpAnswer
 
     private static int StatusOf(Type errorType, List<ErrorMappingOptions> mappings)
     {
+        // A type that states its status is weaker than a mapping of the type itself and stronger than a mapping of its kind.
+        Type stating = errorType;
+        ErrorStatusAttribute? stated;
+        while ((stated = stating.GetCustomAttribute<ErrorStatusAttribute>(inherit: false)) is null && stating != typeof(Error))
+        {
+            stating = stating.BaseType!;
+        }
+
         for (int i = mappings.Count - 1; i >= 0; i--)
         {
-            if (mappings[i].StatusOf(errorType) is { } status)
+            if (mappings[i].StatusOf(errorType, stating) is { } status)
             {
                 return status;
             }
         }
 
-        return ErrorMappingOptions.Default.StatusOf(errorType)!.Value;
+        return stated?.StatusCode ?? ErrorMappingOptions.Default.StatusOf(errorType, typeof(Error))!.Value;
     }
 
-    [LoggerMessage(Message = "Answered {StatusCode} for error {ErrorCode}: {ErrorDescription}")]
-    private static partial void LogAnswer(
-        ILogger logger, LogLevel level, int statusCode, string errorCode, string errorDescription);
+    [LoggerMessage(Message = "Answered {StatusCode} for error {ErrorCode}: {Error}")]
+    private static partial void LogAnswer(ILogger logger, LogLevel level, int statusCode, string errorCode, Error error);
 }

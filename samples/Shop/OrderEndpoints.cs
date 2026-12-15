@@ -4,29 +4,20 @@ namespace Shop;
 
 public static class OrderEndpoints
 {
+    // No mapping here: what the client gets is said by the errors themselves.
     public static void MapOrders(this IEndpointRouteBuilder app)
     {
-        RouteGroupBuilder orders = app.MapGroup("/orders").WithErrorMapping(MapErrors);
+        RouteGroupBuilder orders = app.MapGroup("/orders");
 
-        orders.MapGet("/{id:int}", (int id, OrderService service) => service.FindAsync(id))
-            .ProducesError<NotFoundError>();
+        orders.MapGet("/{id:int}", (int id, OrderService service) => service.FindAsync(id));
 
         orders.MapPost("/", (PlaceOrder request, OrderService service) =>
-                service.PlaceAsync(request).CreatedAtAsync(order => $"/orders/{order.Id}"))
-            .ProducesError<InvalidError>().ProducesError<QuotaExceeded>();
+            service.PlaceAsync(request).CreatedAtAsync(order => $"/orders/{order.Id}"));
 
-        orders.MapDelete("/{id:int}", (int id, OrderService service) => service.CancelAsync(id))
-            .ProducesError<NotFoundError>().ProducesError<LockedError>();
+        orders.MapDelete("/{id:int}", (int id, OrderService service) => service.CancelAsync(id));
 
-        orders.MapGet("/stock/{product}", (string product, OrderService service) => service.CheckStock(product));
+        // OpenAPI documents a problem for every endpoint. Announce an error only where the client needs the exact status.
+        orders.MapGet("/stock/{product}", (string product, OrderService service) => service.CheckStock(product))
+            .ProducesError<Discontinued>();
     }
-
-    // What is special about the errors of this module, in one method.
-    private static void MapErrors(ErrorMappingOptions errors) => errors
-        .CustomizeProblem<QuotaExceeded>((error, problem) => problem.Extensions["limit"] = error.Limit)
-        .OnError<StockError>(error => error switch
-        {
-            SoldOut soldOut => TypedResults.Conflict(soldOut),
-            Discontinued discontinued => TypedResults.NotFound(discontinued),
-        });
 }

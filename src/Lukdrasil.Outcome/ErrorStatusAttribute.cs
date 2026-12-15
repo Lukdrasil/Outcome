@@ -1,0 +1,14 @@
+namespace Lukdrasil.Outcome;
+
+/// <summary>
+/// The status errors of this type, and types derived from it, answer with. Only needed when the one of their kind does not fit.
+/// <see cref="ErrorMappingOptions.MapStatus"/> for this very type overrides it; for its kind it does not.
+/// </summary>
+/// <param name="statusCode">The status code.</param>
+/// <example><code>[ErrorStatus(410)] public sealed record Discontinued() : NotFoundError("PRODUCT.DISCONTINUED", "No longer sold.");</code></example>
+[AttributeUsage(AttributeTargets.Class, Inherited = false)]
+public sealed class ErrorStatusAttribute(int statusCode) : Attribute
+{
+    /// <summary>The status code.</summary>
+    public int StatusCode { get; } = statusCode;
+}

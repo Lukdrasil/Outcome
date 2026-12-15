@@ -26,9 +26,6 @@ public class ResultTests
         Assert.False(default(Result).IsSuccess);
         Assert.Equal("RESULT.UNINITIALIZED", default(Result).Error.Code);
         Assert.Equal("RESULT.UNINITIALIZED", default(Result<int>).Error.Code);
-        Assert.False(default(Result<int, string>).IsSuccess);
-        Assert.Throws<InvalidOperationException>(() => default(Result<int, string>).Error);
-        Assert.Throws<InvalidOperationException>(() => default(Result<int, string>).TryGetValue(out _, out _));
     }
 
     [Fact]
@@ -45,7 +42,6 @@ public class ResultTests
     {
         Assert.Throws<ArgumentNullException>(() => Result.Failure(null!));
         Assert.Throws<ArgumentNullException>(() => Result<int>.Failure(null!));
-        Assert.Throws<ArgumentNullException>(() => Result<int, string>.Failure(null!));
     }
 
     [Fact]
@@ -63,17 +59,6 @@ public class ResultTests
 
         Assert.Equal("#7", Describe(7).Value);
         Assert.Same(_notFound, Describe(_notFound).Error);
-    }
-
-    [Fact]
-    public void Short_and_long_form_convert_both_ways()
-    {
-        Result<int, Error> longForm = Parse("3");
-        Result<int> shortForm = longForm;
-        Result<int> failed = (Result<int, Error>)_notFound;
-
-        Assert.Equal(3, shortForm.Value);
-        Assert.Same(_notFound, failed.Error);
     }
 
     [Fact]
@@ -95,9 +80,7 @@ public class ResultTests
         Assert.Equal("Success", Result.Success().ToString());
         Assert.Equal("Success(5)", Parse("5").ToString());
         Assert.StartsWith("Failure(NotFoundError { Code = USER.NOT_FOUND", Check(false).ToString(), StringComparison.Ordinal);
-        Assert.Equal("Failure(boom)", Result<int, string>.Failure("boom").ToString());
         Assert.Contains("UNINITIALIZED", default(Result<int>).ToString(), StringComparison.Ordinal);
-        Assert.Equal("Uninitialized", default(Result<int, string>).ToString());
     }
 
     // Bug 1: serialization failed with an unrelated InvalidOperationException.
@@ -106,7 +89,6 @@ public class ResultTests
     {
         Assert.Contains("not serializable", Assert.Throws<NotSupportedException>(() => JsonSerializer.Serialize(Parse("5"))).Message, StringComparison.Ordinal);
         Assert.Throws<NotSupportedException>(() => JsonSerializer.Serialize(Result.Success()));
-        Assert.Throws<NotSupportedException>(() => JsonSerializer.Serialize(Result<int, string>.Success(1)));
         Assert.Throws<NotSupportedException>(() => JsonSerializer.Deserialize<Result<int>>("{}"));
     }
 
@@ -119,9 +101,7 @@ public class ResultTests
         Assert.Same(_notFound, failed.Map(v => v + 1).Error);
         Assert.Same(_notFound, failed.Bind(v => Parse("1")).Error);
         Assert.Same(_notFound, failed.Bind(v => Result.Success()).Error);
-        Assert.IsType<NotFoundError>(failed.MapError(e => e with { Code = "X" }).Error);
-        Assert.Equal("USER.NOT_FOUND", failed.MapError(e => e.Code).Map(v => v + 1).Error);
-        Assert.Equal("USER.NOT_FOUND", failed.MapError(e => e.Code).Bind(v => Result<int, string>.Success(1)).Error);
+        Assert.Equal("X", Assert.IsType<NotFoundError>(failed.MapError(e => e with { Code = "X" }).Error).Code);
     }
 
     [Fact]
@@ -129,7 +109,7 @@ public class ResultTests
     {
         Assert.Equal(6, Parse("5").Map(v => v + 1).Value);
         Assert.Equal(6, Parse("5").Bind(v => Parse("6")).Value);
-        Assert.Equal(5, Parse("5").MapError(e => e.Code).Value);
+        Assert.Equal(5, Parse("5").MapError(_ => _notFound).Value);
         Assert.Equal("5", Parse("5").Match(v => v.ToString(), e => e.Code));
         Assert.Equal("NUMBER.INVALID", Parse("x").Match(v => v.ToString(), e => e.Code));
         Assert.Equal("ok", Check(true).Match(() => "ok", e => e.Code));
@@ -145,7 +125,8 @@ public class ResultTests
         Assert.IsType<NotFoundError>(bound.Error);
         Assert.Same(_notFound, Result.Success().Bind<int>(() => _notFound).Error);
         Assert.Same(_notFound, Check(false).Bind(() => throw new InvalidOperationException("must not run")).Error);
-        Assert.Equal("USER.NOT_FOUND", Check(false).MapError(e => e.Code).Error);
+        Assert.Equal("X", Check(false).MapError(e => e with { Code = "X" }).Error.Code);
+        Assert.True(Check(true).MapError(_ => _notFound).IsSuccess);
     }
 
     // Bug 7: And threw on a success, and changed the left operand.
@@ -164,6 +145,22 @@ public class ResultTests
         Assert.Equal("OTHER", Result.Combine(name, Error.Invalid("OTHER", "Not about a field.")).Error.Code);
     }
 
+    [Fact]
+    public void Combine_makes_one_value_or_reports_the_fields_of_all()
+    {
+        static Result<string> Text(string field, string text) => text.Length > 0 ? text : Error.Validation(field, "Required.");
+        static string[] Fields<T>(Result<T> result) => [.. Assert.IsType<InvalidError>(result.Error).Fields.Select(f => f.Field)];
+
+        Assert.Equal("a1", Result.Combine(Text("x", "a"), Parse("1"), (a, b) => $"{a}{b}").Value);
+        Assert.Equal("abc", Result.Combine(Text("x", "a"), Text("y", "b"), Text("z", "c"), (a, b, c) => a + b + c).Value);
+        Assert.Equal("abcd", Result.Combine(Text("x", "a"), Text("y", "b"), Text("z", "c"), Text("w", "d"), (a, b, c, d) => a + b + c + d).Value);
+
+        Assert.Equal(["x", "y"], Fields(Result.Combine(Text("x", ""), Text("y", ""), (a, b) => a + b)));
+        Assert.Equal(["x", "z"], Fields(Result.Combine(Text("x", ""), Text("y", "b"), Text("z", ""), (a, b, c) => a + b + c)));
+        Assert.Equal(["y", "w"], Fields(Result.Combine(Text("x", "a"), Text("y", ""), Text("z", "c"), Text("w", ""), (a, b, c, d) => a + b + c + d)));
+        Assert.Same(_notFound, Result.Combine(Text("x", ""), (Result<int>)_notFound, (a, b) => a + b).Error);
+    }
+
     // Bug 10: ContinueWith wrapped the exception in an AggregateException.
     [Fact]
     public async Task Async_combinators_surface_the_original_exception()
@@ -171,7 +168,7 @@ public class ResultTests
         static Task<Result<int>> Fail() => Task.FromException<Result<int>>(new TimeoutException());
 
         await Assert.ThrowsAsync<TimeoutException>(() => Fail().MapAsync(v => v));
-        await Assert.ThrowsAsync<TimeoutException>(() => Fail().MapErrorAsync(e => e.Code));
+        await Assert.ThrowsAsync<TimeoutException>(() => Fail().MapErrorAsync(e => e));
         await Assert.ThrowsAsync<TimeoutException>(() => Fail().BindAsync(v => Task.FromResult(Parse("1"))));
         await Assert.ThrowsAsync<TimeoutException>(() => Parse("1").BindAsync(_ => Fail()));
     }
@@ -182,10 +179,8 @@ public class ResultTests
         static Task<Result<int>> Load(int id) => Task.FromResult(id > 0 ? Result.Success(id) : _notFound);
 
         Assert.Equal("20", (await Load(1).BindAsync(v => Load(v + 1)).MapAsync(v => $"{v}0")).Value);
-        Assert.Equal("USER.NOT_FOUND", (await Load(0).BindAsync(Load).MapErrorAsync(e => e.Code)).Error);
+        Assert.Equal("X", (await Load(0).BindAsync(Load).MapErrorAsync(e => e with { Code = "X" })).Error.Code);
         Assert.True((await Load(1).BindAsync(_ => Task.FromResult(Result.Success()))).IsSuccess);
-        Assert.Equal(3, (await Load(1).MapErrorAsync(e => e.Code)
-            .BindAsync(v => Task.FromResult(Result<int, string>.Success(v + 1))).MapAsync(v => v + 1)).Value);
     }
 
     [Fact]
@@ -208,7 +203,7 @@ public class ResultTests
         Assert.Equal(6, (await Save(true).BindAsync(() => Parse("5")).MapAsync(v => Task.FromResult(v + 1))).Value);
         Assert.True((await Save(true).BindAsync(() => Save(true)).BindAsync(() => Check(true))).IsSuccess);
         Assert.Same(_notFound, (await Save(false).BindAsync(() => Task.FromResult(Parse("5"))).BindAsync(v => Check(true))).Error);
-        Assert.Equal("USER.NOT_FOUND", (await Save(false).MapErrorAsync(e => e.Code)).Error);
+        Assert.Equal("X", (await Save(false).MapErrorAsync(e => e with { Code = "X" })).Error.Code);
     }
 
     [Fact]
@@ -222,8 +217,6 @@ public class ResultTests
         Assert.Equal("ODD.5", Parse("5").Ensure(v => v % 2 == 0, v => Error.Conflict($"ODD.{v}", "d")).Error.Code);
         Assert.Same(_notFound, failed.Ensure(_ => throw new InvalidOperationException("must not run"), odd).Error);
         Assert.Same(odd, (await Task.FromResult(Parse("5")).EnsureAsync(v => v % 2 == 0, odd)).Error);
-        Assert.Equal("odd 5", Result<int, string>.Success(5).Ensure(v => v % 2 == 0, v => $"odd {v}").Error);
-        Assert.Equal("odd", (await Task.FromResult(Result<int, string>.Success(5)).EnsureAsync(v => v % 2 == 0, "odd")).Error);
     }
 
     [Fact]

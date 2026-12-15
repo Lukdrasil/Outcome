@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Text.Json.Serialization;
@@ -73,6 +74,27 @@ public readonly record struct Result : IResult, IEndpointMetadataProvider, Resul
         return fields is null ? Success() : Failure(Error.Validation(fields));
     }
 
+    /// <summary>
+    /// Makes one value from the values of successes. Reports the field errors of all the results at once; any other error wins over them,
+    /// the first one first.
+    /// </summary>
+    /// <example><code>Result.Combine(Email.Create(email), Name.Create(name), (e, n) => new User(e, n))</code></example>
+    public static Result<TOut> Combine<T1, T2, TOut>(Result<T1> first, Result<T2> second, Func<T1, T2, TOut> create) =>
+        Combine(first.WithoutValue(), second.WithoutValue())
+            .Bind(() => Result<TOut>.Success(create(first.Value, second.Value)));
+
+    /// <inheritdoc cref="Combine{T1, T2, TOut}"/>
+    public static Result<TOut> Combine<T1, T2, T3, TOut>(
+        Result<T1> first, Result<T2> second, Result<T3> third, Func<T1, T2, T3, TOut> create) =>
+        Combine(first.WithoutValue(), second.WithoutValue(), third.WithoutValue())
+            .Bind(() => Result<TOut>.Success(create(first.Value, second.Value, third.Value)));
+
+    /// <inheritdoc cref="Combine{T1, T2, TOut}"/>
+    public static Result<TOut> Combine<T1, T2, T3, T4, TOut>(
+        Result<T1> first, Result<T2> second, Result<T3> third, Result<T4> fourth, Func<T1, T2, T3, T4, TOut> create) =>
+        Combine(first.WithoutValue(), second.WithoutValue(), third.WithoutValue(), fourth.WithoutValue())
+            .Bind(() => Result<TOut>.Success(create(first.Value, second.Value, third.Value, fourth.Value)));
+
     /// <summary>Wraps an error in a failure.</summary>
     public static implicit operator Result(Error error) => Failure(error);
 
@@ -100,8 +122,31 @@ public readonly record struct Result : IResult, IEndpointMetadataProvider, Resul
         _isSuccess ? await next().ConfigureAwait(false) : ErrorOrDefault;
 
     /// <summary>Changes the error of a failure; a success is passed on.</summary>
-    public Result<Unit, TOut> MapError<TOut>(Func<Error, TOut> map) where TOut : notnull =>
-        _isSuccess ? Result<Unit, TOut>.Success(default) : Result<Unit, TOut>.Failure(map(ErrorOrDefault));
+    public Result MapError(Func<Error, Error> map) => _isSuccess ? this : Failure(map(ErrorOrDefault));
+
+    /// <summary>The <c>select</c> of a query expression.</summary>
+    [EditorBrowsable(EditorBrowsableState.Never)]
+    public Result<TOut> Select<TOut>(Func<Unit, TOut> select) => ((Result<Unit>)this).Map(select);
+
+    /// <summary>The next <c>from</c> of a query expression.</summary>
+    [EditorBrowsable(EditorBrowsableState.Never)]
+    public Result<TOut> SelectMany<TNext, TOut>(Func<Unit, Result<TNext>> next, Func<Unit, TNext, TOut> select) =>
+        ((Result<Unit>)this).SelectMany(next, select);
+
+    /// <inheritdoc cref="SelectMany{TNext, TOut}(Func{Unit, Result{TNext}}, Func{Unit, TNext, TOut})"/>
+    [EditorBrowsable(EditorBrowsableState.Never)]
+    public Result<TOut> SelectMany<TOut>(Func<Unit, Result> next, Func<Unit, Unit, TOut> select) =>
+        ((Result<Unit>)this).SelectMany(next, select);
+
+    /// <inheritdoc cref="SelectMany{TNext, TOut}(Func{Unit, Result{TNext}}, Func{Unit, TNext, TOut})"/>
+    [EditorBrowsable(EditorBrowsableState.Never)]
+    public Task<Result<TOut>> SelectMany<TNext, TOut>(Func<Unit, Task<Result<TNext>>> next, Func<Unit, TNext, TOut> select) =>
+        ((Result<Unit>)this).SelectMany(next, select);
+
+    /// <inheritdoc cref="SelectMany{TNext, TOut}(Func{Unit, Result{TNext}}, Func{Unit, TNext, TOut})"/>
+    [EditorBrowsable(EditorBrowsableState.Never)]
+    public Task<Result<TOut>> SelectMany<TOut>(Func<Unit, Task<Result>> next, Func<Unit, Unit, TOut> select) =>
+        ((Result<Unit>)this).SelectMany(next, select);
 
     /// <inheritdoc/>
     public override string ToString() => _isSuccess ? "Success" : $"Failure({ErrorOrDefault})";
@@ -110,7 +155,7 @@ public readonly record struct Result : IResult, IEndpointMetadataProvider, Resul
         _isSuccess ? HttpAnswer.WriteValueAsync(default(Unit), httpContext) : HttpAnswer.WriteErrorAsync(ErrorOrDefault, httpContext);
 
     static void IEndpointMetadataProvider.PopulateMetadata(MethodInfo method, EndpointBuilder builder) =>
-        HttpAnswer.Describe<Unit, Error>(method, builder);
+        HttpAnswer.Describe<Unit>(method, builder);
 
     object? IUnionMembers.Value => _isSuccess ? default(Unit) : ErrorOrDefault;
 
@@ -127,7 +172,7 @@ public readonly record struct Result : IResult, IEndpointMetadataProvider, Resul
     }
 
     /// <summary>The contract the C# compiler uses for union patterns and conversions. Not meant to be called.</summary>
-    [System.ComponentModel.EditorBrowsable(System.ComponentModel.EditorBrowsableState.Never)]
+    [EditorBrowsable(EditorBrowsableState.Never)]
     public interface IUnionMembers
     {
         /// <summary>Compiler contract.</summary>

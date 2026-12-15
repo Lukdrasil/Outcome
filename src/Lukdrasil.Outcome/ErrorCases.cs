@@ -1,3 +1,5 @@
+using System.Text;
+
 namespace Lukdrasil.Outcome;
 
 /// <summary>The input is wrong. Answers 400.</summary>
@@ -12,6 +14,18 @@ public record InvalidError(string Code, string Description) : Error(Code, Descri
 
     /// <inheritdoc/>
     public override int GetHashCode() => HashCode.Combine(base.GetHashCode(), Fields.Count);
+
+    /// <inheritdoc/>
+    protected override bool PrintMembers(StringBuilder builder)
+    {
+        base.PrintMembers(builder);
+        foreach (FieldError field in Fields)
+        {
+            builder.Append(", ").Append(field.Field).Append(": ").Append(field.Message);
+        }
+
+        return true;
+    }
 }
 
 /// <summary>One rejected field.</summary>

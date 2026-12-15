@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Diagnostics.CodeAnalysis;
 using System.Reflection;
 using System.Runtime.CompilerServices;
@@ -60,14 +61,6 @@ public readonly record struct Result<T> : IResult, IEndpointMetadataProvider, Re
     /// <summary>Wraps an error in a failure.</summary>
     public static implicit operator Result<T>(Error error) => Failure(error);
 
-    /// <summary>Converts the long form of the same result.</summary>
-    public static implicit operator Result<T>(Result<T, Error> result) =>
-        result.TryGetValue(out T? value, out Error? error) ? Success(value) : new(false, default, error);
-
-    /// <summary>Converts to the long form of the same result.</summary>
-    public static implicit operator Result<T, Error>(Result<T> result) =>
-        result._isSuccess ? Result<T, Error>.Success(result._value!) : Result<T, Error>.Failure(result.ErrorOrDefault);
-
     /// <summary>Gets the value of a success or the error of a failure.</summary>
     /// <example><code>if (!result.TryGetValue(out var user, out var error)) return error;</code></example>
     public bool TryGetValue([MaybeNullWhen(false)] out T value, [NotNullWhen(false)] out Error? error)
@@ -86,8 +79,7 @@ public readonly record struct Result<T> : IResult, IEndpointMetadataProvider, Re
         _isSuccess ? Result<TOut>.Success(map(_value!)) : ErrorOrDefault;
 
     /// <summary>Changes the error of a failure; a success is passed on.</summary>
-    public Result<T, TOut> MapError<TOut>(Func<Error, TOut> map) where TOut : notnull =>
-        _isSuccess ? Result<T, TOut>.Success(_value!) : Result<T, TOut>.Failure(map(ErrorOrDefault));
+    public Result<T> MapError(Func<Error, Error> map) => _isSuccess ? this : Failure(map(ErrorOrDefault));
 
     /// <summary>Runs the next operation with the value; a failure is passed on.</summary>
     public Result<TOut> Bind<TOut>(Func<T, Result<TOut>> next) => _isSuccess ? next(_value!) : ErrorOrDefault;
@@ -119,6 +111,32 @@ public readonly record struct Result<T> : IResult, IEndpointMetadataProvider, Re
     /// <example><code>service.Create(request).CreatedAt(order => $"/orders/{order.Id}")</code></example>
     public Result<Created<T>> CreatedAt(Func<T, string> address) => Map(value => TypedResults.Created(address(value), value));
 
+    /// <summary>The <c>select</c> of a query expression: <see cref="Map"/> under the name the compiler looks for.</summary>
+    [EditorBrowsable(EditorBrowsableState.Never)]
+    public Result<TOut> Select<TOut>(Func<T, TOut> select) => Map(select);
+
+    /// <summary>The next <c>from</c> of a query expression. A failure ends the query.</summary>
+    [EditorBrowsable(EditorBrowsableState.Never)]
+    public Result<TOut> SelectMany<TNext, TOut>(Func<T, Result<TNext>> next, Func<T, TNext, TOut> select) =>
+        Bind(value => next(value).Map(result => select(value, result)));
+
+    /// <inheritdoc cref="SelectMany{TNext, TOut}(Func{T, Result{TNext}}, Func{T, TNext, TOut})"/>
+    [EditorBrowsable(EditorBrowsableState.Never)]
+    public Result<TOut> SelectMany<TOut>(Func<T, Result> next, Func<T, Unit, TOut> select) =>
+        Bind(value => next(value).Select(done => select(value, done)));
+
+    /// <inheritdoc cref="SelectMany{TNext, TOut}(Func{T, Result{TNext}}, Func{T, TNext, TOut})"/>
+    [EditorBrowsable(EditorBrowsableState.Never)]
+    public Task<Result<TOut>> SelectMany<TNext, TOut>(Func<T, Task<Result<TNext>>> next, Func<T, TNext, TOut> select) =>
+        BindAsync(value => next(value).MapAsync(result => select(value, result)));
+
+    /// <inheritdoc cref="SelectMany{TNext, TOut}(Func{T, Result{TNext}}, Func{T, TNext, TOut})"/>
+    [EditorBrowsable(EditorBrowsableState.Never)]
+    public Task<Result<TOut>> SelectMany<TOut>(Func<T, Task<Result>> next, Func<T, Unit, TOut> select) =>
+        BindAsync(value => next(value).Select(done => select(value, done)));
+
+    internal Result WithoutValue() => Bind(_ => Result.Success());
+
     /// <inheritdoc/>
     public override string ToString() => _isSuccess ? $"Success({_value})" : $"Failure({ErrorOrDefault})";
 
@@ -126,7 +144,7 @@ public readonly record struct Result<T> : IResult, IEndpointMetadataProvider, Re
         _isSuccess ? HttpAnswer.WriteValueAsync(_value!, httpContext) : HttpAnswer.WriteErrorAsync(ErrorOrDefault, httpContext);
 
     static void IEndpointMetadataProvider.PopulateMetadata(MethodInfo method, EndpointBuilder builder) =>
-        HttpAnswer.Describe<T, Error>(method, builder);
+        HttpAnswer.Describe<T>(method, builder);
 
     object? IUnionMembers.Value => _isSuccess ? _value : ErrorOrDefault;
 
@@ -143,7 +161,7 @@ public readonly record struct Result<T> : IResult, IEndpointMetadataProvider, Re
     }
 
     /// <summary>The contract the C# compiler uses for union patterns and conversions. Not meant to be called.</summary>
-    [System.ComponentModel.EditorBrowsable(System.ComponentModel.EditorBrowsableState.Never)]
+    [EditorBrowsable(EditorBrowsableState.Never)]
     public interface IUnionMembers
     {
         /// <summary>Compiler contract.</summary>

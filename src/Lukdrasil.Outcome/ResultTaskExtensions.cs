@@ -1,3 +1,5 @@
+using System.ComponentModel;
+
 using Microsoft.AspNetCore.Http.HttpResults;
 
 namespace Lukdrasil.Outcome;
@@ -22,8 +24,31 @@ public static class ResultTaskExtensions
             await (await task.ConfigureAwait(false)).BindAsync(next).ConfigureAwait(false);
 
         /// <inheritdoc cref="Result.MapError"/>
-        public async Task<Result<Unit, TOut>> MapErrorAsync<TOut>(Func<Error, TOut> map) where TOut : notnull =>
-            (await task.ConfigureAwait(false)).MapError(map);
+        public async Task<Result> MapErrorAsync(Func<Error, Error> map) => (await task.ConfigureAwait(false)).MapError(map);
+
+        /// <summary>The <c>select</c> of a query expression.</summary>
+        [EditorBrowsable(EditorBrowsableState.Never)]
+        public async Task<Result<TOut>> Select<TOut>(Func<Unit, TOut> select) => (await task.ConfigureAwait(false)).Select(select);
+
+        /// <summary>The next <c>from</c> of a query expression. A failure ends the query.</summary>
+        [EditorBrowsable(EditorBrowsableState.Never)]
+        public async Task<Result<TOut>> SelectMany<TNext, TOut>(Func<Unit, Result<TNext>> next, Func<Unit, TNext, TOut> select) =>
+            (await task.ConfigureAwait(false)).SelectMany(next, select);
+
+        /// <summary>The next <c>from</c> of a query expression. A failure ends the query.</summary>
+        [EditorBrowsable(EditorBrowsableState.Never)]
+        public async Task<Result<TOut>> SelectMany<TOut>(Func<Unit, Result> next, Func<Unit, Unit, TOut> select) =>
+            (await task.ConfigureAwait(false)).SelectMany(next, select);
+
+        /// <summary>The next <c>from</c> of a query expression. A failure ends the query.</summary>
+        [EditorBrowsable(EditorBrowsableState.Never)]
+        public async Task<Result<TOut>> SelectMany<TNext, TOut>(Func<Unit, Task<Result<TNext>>> next, Func<Unit, TNext, TOut> select) =>
+            await (await task.ConfigureAwait(false)).SelectMany(next, select).ConfigureAwait(false);
+
+        /// <summary>The next <c>from</c> of a query expression. A failure ends the query.</summary>
+        [EditorBrowsable(EditorBrowsableState.Never)]
+        public async Task<Result<TOut>> SelectMany<TOut>(Func<Unit, Task<Result>> next, Func<Unit, Unit, TOut> select) =>
+            await (await task.ConfigureAwait(false)).SelectMany(next, select).ConfigureAwait(false);
     }
 
     extension<T>(Task<Result<T>> task)
@@ -36,8 +61,7 @@ public static class ResultTaskExtensions
             await (await task.ConfigureAwait(false)).MapAsync(map).ConfigureAwait(false);
 
         /// <inheritdoc cref="Result{T}.MapError"/>
-        public async Task<Result<T, TOut>> MapErrorAsync<TOut>(Func<Error, TOut> map) where TOut : notnull =>
-            (await task.ConfigureAwait(false)).MapError(map);
+        public async Task<Result<T>> MapErrorAsync(Func<Error, Error> map) => (await task.ConfigureAwait(false)).MapError(map);
 
         /// <inheritdoc cref="Result{T}.Bind(Func{T, Result})"/>
         public async Task<Result<TOut>> BindAsync<TOut>(Func<T, Result<TOut>> next) => (await task.ConfigureAwait(false)).Bind(next);
@@ -64,39 +88,29 @@ public static class ResultTaskExtensions
         /// <inheritdoc cref="Result{T}.CreatedAt"/>
         public async Task<Result<Created<T>>> CreatedAtAsync(Func<T, string> address) =>
             (await task.ConfigureAwait(false)).CreatedAt(address);
-    }
 
-    extension<T, TError>(Task<Result<T, TError>> task) where TError : notnull
-    {
-        /// <inheritdoc cref="Result{T, TError}.Map"/>
-        public async Task<Result<TOut, TError>> MapAsync<TOut>(Func<T, TOut> map) => (await task.ConfigureAwait(false)).Map(map);
+        /// <summary>The <c>select</c> of a query expression.</summary>
+        [EditorBrowsable(EditorBrowsableState.Never)]
+        public async Task<Result<TOut>> Select<TOut>(Func<T, TOut> select) => (await task.ConfigureAwait(false)).Select(select);
 
-        /// <inheritdoc cref="Result{T, TError}.MapAsync"/>
-        public async Task<Result<TOut, TError>> MapAsync<TOut>(Func<T, Task<TOut>> map) =>
-            await (await task.ConfigureAwait(false)).MapAsync(map).ConfigureAwait(false);
+        /// <summary>The next <c>from</c> of a query expression. A failure ends the query.</summary>
+        [EditorBrowsable(EditorBrowsableState.Never)]
+        public async Task<Result<TOut>> SelectMany<TNext, TOut>(Func<T, Result<TNext>> next, Func<T, TNext, TOut> select) =>
+            (await task.ConfigureAwait(false)).SelectMany(next, select);
 
-        /// <inheritdoc cref="Result{T, TError}.MapError"/>
-        public async Task<Result<T, TOut>> MapErrorAsync<TOut>(Func<TError, TOut> map) where TOut : notnull =>
-            (await task.ConfigureAwait(false)).MapError(map);
+        /// <summary>The next <c>from</c> of a query expression. A failure ends the query.</summary>
+        [EditorBrowsable(EditorBrowsableState.Never)]
+        public async Task<Result<TOut>> SelectMany<TOut>(Func<T, Result> next, Func<T, Unit, TOut> select) =>
+            (await task.ConfigureAwait(false)).SelectMany(next, select);
 
-        /// <inheritdoc cref="Result{T, TError}.Bind"/>
-        public async Task<Result<TOut, TError>> BindAsync<TOut>(Func<T, Result<TOut, TError>> next) =>
-            (await task.ConfigureAwait(false)).Bind(next);
+        /// <summary>The next <c>from</c> of a query expression. A failure ends the query.</summary>
+        [EditorBrowsable(EditorBrowsableState.Never)]
+        public async Task<Result<TOut>> SelectMany<TNext, TOut>(Func<T, Task<Result<TNext>>> next, Func<T, TNext, TOut> select) =>
+            await (await task.ConfigureAwait(false)).SelectMany(next, select).ConfigureAwait(false);
 
-        /// <inheritdoc cref="Result{T, TError}.BindAsync"/>
-        public async Task<Result<TOut, TError>> BindAsync<TOut>(Func<T, Task<Result<TOut, TError>>> next) =>
-            await (await task.ConfigureAwait(false)).BindAsync(next).ConfigureAwait(false);
-
-        /// <inheritdoc cref="Result{T, TError}.Ensure(Func{T, bool}, TError)"/>
-        public async Task<Result<T, TError>> EnsureAsync(Func<T, bool> condition, TError error) =>
-            (await task.ConfigureAwait(false)).Ensure(condition, error);
-
-        /// <inheritdoc cref="Result{T, TError}.Ensure(Func{T, bool}, Func{T, TError})"/>
-        public async Task<Result<T, TError>> EnsureAsync(Func<T, bool> condition, Func<T, TError> error) =>
-            (await task.ConfigureAwait(false)).Ensure(condition, error);
-
-        /// <inheritdoc cref="Result{T, TError}.CreatedAt"/>
-        public async Task<Result<Created<T>, TError>> CreatedAtAsync(Func<T, string> address) =>
-            (await task.ConfigureAwait(false)).CreatedAt(address);
+        /// <summary>The next <c>from</c> of a query expression. A failure ends the query.</summary>
+        [EditorBrowsable(EditorBrowsableState.Never)]
+        public async Task<Result<TOut>> SelectMany<TOut>(Func<T, Task<Result>> next, Func<T, Unit, TOut> select) =>
+            await (await task.ConfigureAwait(false)).SelectMany(next, select).ConfigureAwait(false);
     }
 }
