@@ -1,7 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
-namespace Lukdrasil.Results;
+namespace Lukdrasil.Outcome;
 
 // A result is control flow, not a contract. An endpoint that returns one never gets here; a result inside another object or
 // a message would, and its shape would mean nothing to the reader.

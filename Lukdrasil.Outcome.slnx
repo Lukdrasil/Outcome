@@ -1,0 +1,5 @@
+<Solution>
+  <Project Path="src/Lukdrasil.Outcome/Lukdrasil.Outcome.csproj" />
+  <Project Path="tests/Lukdrasil.Outcome.Tests/Lukdrasil.Outcome.Tests.csproj" />
+  <Project Path="samples/Shop/Shop.csproj" />
+</Solution>

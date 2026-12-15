@@ -1,6 +1,6 @@
 using System.Collections.Concurrent;
 
-using Lukdrasil.Results;
+using Lukdrasil.Outcome;
 
 namespace Shop;
 
@@ -36,11 +36,9 @@ public sealed class OrderService
         return order;
     }
 
-    public async Task<Result> CancelAsync(int id)
-    {
-        Result<Order> open = (await FindAsync(id)).Ensure(order => !order.IsShipped, OrderErrors.Shipped);
-        return open.Bind(order => _orders.TryRemove(order.Id, out _) ? Result.Success() : OrderErrors.NotFound);
-    }
+    public Task<Result> CancelAsync(int id) => FindAsync(id)
+        .EnsureAsync(order => !order.IsShipped, OrderErrors.Shipped)
+        .BindAsync(order => _orders.TryRemove(order.Id, out _) ? Result.Success() : OrderErrors.NotFound);
 
     public Result<int, StockError> CheckStock(string product) => product switch
     {

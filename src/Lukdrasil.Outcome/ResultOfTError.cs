@@ -5,9 +5,10 @@ using System.Text.Json.Serialization;
 
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Http.HttpResults;
 using Microsoft.AspNetCore.Http.Metadata;
 
-namespace Lukdrasil.Results;
+namespace Lukdrasil.Outcome;
 
 /// <summary>The outcome of an operation with its own error type. Use <see cref="Result{T}"/> when the error is an <see cref="Error"/>.</summary>
 /// <remarks>
@@ -95,6 +96,25 @@ public readonly record struct Result<T, TError> : IResult, IEndpointMetadataProv
     /// <summary>Runs the next operation with the value; a failure is passed on.</summary>
     public Result<TOut, TError> Bind<TOut>(Func<T, Result<TOut, TError>> next) =>
         IsSuccess ? next(_value!) : Result<TOut, TError>.Failure(Error);
+
+    /// <summary>Changes the value of a success with asynchronous work; a failure is passed on.</summary>
+    public async Task<Result<TOut, TError>> MapAsync<TOut>(Func<T, Task<TOut>> map) =>
+        IsSuccess ? Result<TOut, TError>.Success(await map(_value!).ConfigureAwait(false)) : Result<TOut, TError>.Failure(Error);
+
+    /// <summary>Runs the next operation with the value; a failure is passed on.</summary>
+    public async Task<Result<TOut, TError>> BindAsync<TOut>(Func<T, Task<Result<TOut, TError>>> next) =>
+        IsSuccess ? await next(_value!).ConfigureAwait(false) : Result<TOut, TError>.Failure(Error);
+
+    /// <summary>Fails with the error when the value does not meet the condition; a failure is passed on.</summary>
+    public Result<T, TError> Ensure(Func<T, bool> condition, TError error) => Ensure(condition, _ => error);
+
+    /// <summary>Fails with an error made from the value when the value does not meet the condition; a failure is passed on.</summary>
+    public Result<T, TError> Ensure(Func<T, bool> condition, Func<T, TError> error) =>
+        !IsSuccess || condition(_value!) ? this : Failure(error(_value!));
+
+    /// <summary>Answers a success with 201, the address of the new resource and the value as the body.</summary>
+    public Result<Created<T>, TError> CreatedAt(Func<T, string> address) =>
+        Map(value => TypedResults.Created(address(value), value));
 
     /// <inheritdoc/>
     public override string ToString() => _state switch

@@ -3,7 +3,7 @@ using System.Diagnostics.CodeAnalysis;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 
-namespace Lukdrasil.Results;
+namespace Lukdrasil.Outcome;
 
 /// <summary>
 /// How errors are answered: for the whole application through <c>services.Configure&lt;ErrorMappingOptions&gt;(...)</c>, for a group or
@@ -14,12 +14,28 @@ public sealed class ErrorMappingOptions
     private readonly List<(Type ErrorType, Func<object, HttpContext, IResult?> Handler)> _handlers = [];
 
     private readonly List<(Type ErrorType, Action<Error, ProblemDetails> Change)> _problemChanges = [];
-    private readonly Dictionary<ErrorKind, int> _statuses = [];
+    private readonly Dictionary<Type, int> _statuses = [];
 
-    /// <summary>Answers errors of this kind with another status code than the default one.</summary>
-    public ErrorMappingOptions MapStatus(ErrorKind kind, int statusCode)
+    internal static ErrorMappingOptions Default { get; } = new ErrorMappingOptions()
+        .MapStatus<InvalidError>(StatusCodes.Status400BadRequest)
+        .MapStatus<UnprocessableError>(StatusCodes.Status422UnprocessableEntity)
+        .MapStatus<UnauthorizedError>(StatusCodes.Status401Unauthorized)
+        .MapStatus<ForbiddenError>(StatusCodes.Status403Forbidden)
+        .MapStatus<NotFoundError>(StatusCodes.Status404NotFound)
+        .MapStatus<ConflictError>(StatusCodes.Status409Conflict)
+        .MapStatus<LockedError>(StatusCodes.Status423Locked)
+        .MapStatus<RateLimitError>(StatusCodes.Status429TooManyRequests)
+        .MapStatus<UnavailableError>(StatusCodes.Status503ServiceUnavailable)
+        .MapStatus<UpstreamError>(StatusCodes.Status502BadGateway)
+        .MapStatus<Error>(StatusCodes.Status500InternalServerError);
+
+    /// <summary>
+    /// Answers errors of type <typeparamref name="TError"/>, and types derived from it, with this status code.
+    /// On one level the most derived type wins.
+    /// </summary>
+    public ErrorMappingOptions MapStatus<TError>(int statusCode) where TError : Error
     {
-        _statuses[kind] = statusCode;
+        _statuses[typeof(TError)] = statusCode;
         return this;
     }
 
@@ -63,7 +79,18 @@ public sealed class ErrorMappingOptions
         return OnError<TError>((error, _) => handler(error));
     }
 
-    internal bool TryGetStatus(ErrorKind kind, out int statusCode) => _statuses.TryGetValue(kind, out statusCode);
+    internal int? StatusOf(Type errorType)
+    {
+        for (Type? type = errorType; type is not null; type = type.BaseType)
+        {
+            if (_statuses.TryGetValue(type, out int statusCode))
+            {
+                return statusCode;
+            }
+        }
+
+        return null;
+    }
 
     internal void Customize(Error error, ProblemDetails problem)
     {

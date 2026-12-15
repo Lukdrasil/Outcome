@@ -5,14 +5,15 @@ using System.Text.Json.Serialization;
 
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Http.HttpResults;
 using Microsoft.AspNetCore.Http.Metadata;
 
-namespace Lukdrasil.Results;
+namespace Lukdrasil.Outcome;
 
-/// <summary>The outcome of an operation: a value or an <see cref="Results.Error"/>.</summary>
+/// <summary>The outcome of an operation: a value or an <see cref="Outcome.Error"/>.</summary>
 /// <remarks>
 /// A value or an error converts implicitly, so a method can simply <c>return user;</c> or <c>return UserErrors.NotFound;</c>.
-/// This is a C# union of <typeparamref name="T"/> and <see cref="Results.Error"/>. The default value is a failure.
+/// This is a C# union of <typeparamref name="T"/> and <see cref="Outcome.Error"/>. The default value is a failure.
 /// </remarks>
 /// <typeparam name="T">The type of the value.</typeparam>
 [Union]
@@ -93,6 +94,30 @@ public readonly record struct Result<T> : IResult, IEndpointMetadataProvider, Re
 
     /// <summary>Runs the next operation with the value; a failure is passed on.</summary>
     public Result Bind(Func<T, Result> next) => _isSuccess ? next(_value!) : ErrorOrDefault;
+
+    /// <summary>Changes the value of a success with asynchronous work; a failure is passed on.</summary>
+    public async Task<Result<TOut>> MapAsync<TOut>(Func<T, Task<TOut>> map) =>
+        _isSuccess ? Result<TOut>.Success(await map(_value!).ConfigureAwait(false)) : ErrorOrDefault;
+
+    /// <summary>Runs the next operation with the value; a failure is passed on.</summary>
+    public async Task<Result<TOut>> BindAsync<TOut>(Func<T, Task<Result<TOut>>> next) =>
+        _isSuccess ? await next(_value!).ConfigureAwait(false) : ErrorOrDefault;
+
+    /// <summary>Runs the next operation with the value; a failure is passed on.</summary>
+    public async Task<Result> BindAsync(Func<T, Task<Result>> next) =>
+        _isSuccess ? await next(_value!).ConfigureAwait(false) : ErrorOrDefault;
+
+    /// <summary>Fails with the error when the value does not meet the condition; a failure is passed on.</summary>
+    /// <example><code>order.Ensure(o => !o.IsShipped, OrderErrors.Shipped)</code></example>
+    public Result<T> Ensure(Func<T, bool> condition, Error error) => Ensure(condition, _ => error);
+
+    /// <summary>Fails with an error made from the value when the value does not meet the condition; a failure is passed on.</summary>
+    public Result<T> Ensure(Func<T, bool> condition, Func<T, Error> error) =>
+        !_isSuccess || condition(_value!) ? this : Failure(error(_value!));
+
+    /// <summary>Answers a success with 201, the address of the new resource and the value as the body.</summary>
+    /// <example><code>service.Create(request).CreatedAt(order => $"/orders/{order.Id}")</code></example>
+    public Result<Created<T>> CreatedAt(Func<T, string> address) => Map(value => TypedResults.Created(address(value), value));
 
     /// <inheritdoc/>
     public override string ToString() => _isSuccess ? $"Success({_value})" : $"Failure({ErrorOrDefault})";

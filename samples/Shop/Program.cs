@@ -1,4 +1,4 @@
-using Lukdrasil.Results;
+using Lukdrasil.Outcome;
 
 using Shop;
 
@@ -7,9 +7,7 @@ builder.Services.AddOpenApi();
 builder.Services.AddSingleton<OrderService>();
 
 // Rules for the whole application. Leave this out and the defaults apply.
-builder.Services.Configure<ErrorMappingOptions>(o => o
-    .MapStatus(ErrorKind.Invalid, StatusCodes.Status422UnprocessableEntity)
-    .CustomizeProblem<LockedError>((_, problem) => problem.Status = StatusCodes.Status423Locked));
+builder.Services.Configure<ErrorMappingOptions>(o => o.MapStatus<InvalidError>(StatusCodes.Status422UnprocessableEntity));
 
 WebApplication app = builder.Build();
 app.MapOpenApi();

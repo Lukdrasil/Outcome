@@ -6,11 +6,11 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.Metadata;
 
-namespace Lukdrasil.Results;
+namespace Lukdrasil.Outcome;
 
-/// <summary>The outcome of an operation without a value: a success or an <see cref="Results.Error"/>.</summary>
+/// <summary>The outcome of an operation without a value: a success or an <see cref="Outcome.Error"/>.</summary>
 /// <remarks>
-/// This is a C# union of <see cref="Unit"/> and <see cref="Results.Error"/>: <c>if (result is Error error) return error;</c>.
+/// This is a C# union of <see cref="Unit"/> and <see cref="Outcome.Error"/>: <c>if (result is Error error) return error;</c>.
 /// The default value is a failure.
 /// </remarks>
 [Union]
@@ -62,15 +62,15 @@ public readonly record struct Result : IResult, IEndpointMetadataProvider, Resul
                 continue;
             }
 
-            if (result.ErrorOrDefault is not ValidationError validation)
+            if (result.ErrorOrDefault is not InvalidError { Fields.Count: > 0 } invalid)
             {
                 return result;
             }
 
-            (fields ??= []).AddRange(validation.Fields);
+            (fields ??= []).AddRange(invalid.Fields);
         }
 
-        return fields is null ? Success() : Failure(new ValidationError(fields));
+        return fields is null ? Success() : Failure(Error.Validation(fields));
     }
 
     /// <summary>Wraps an error in a failure.</summary>
@@ -91,6 +91,13 @@ public readonly record struct Result : IResult, IEndpointMetadataProvider, Resul
 
     /// <summary>Runs the next operation after a success; a failure is passed on.</summary>
     public Result<TOut> Bind<TOut>(Func<Result<TOut>> next) => _isSuccess ? next() : ErrorOrDefault;
+
+    /// <summary>Runs the next operation after a success; a failure is passed on.</summary>
+    public async Task<Result> BindAsync(Func<Task<Result>> next) => _isSuccess ? await next().ConfigureAwait(false) : this;
+
+    /// <summary>Runs the next operation after a success; a failure is passed on.</summary>
+    public async Task<Result<TOut>> BindAsync<TOut>(Func<Task<Result<TOut>>> next) =>
+        _isSuccess ? await next().ConfigureAwait(false) : ErrorOrDefault;
 
     /// <summary>Changes the error of a failure; a success is passed on.</summary>
     public Result<Unit, TOut> MapError<TOut>(Func<Error, TOut> map) where TOut : notnull =>

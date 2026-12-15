@@ -1,4 +1,4 @@
-using Lukdrasil.Results;
+using Lukdrasil.Outcome;
 
 namespace Shop;
 
@@ -13,9 +13,9 @@ public static class OrderErrors
     public static readonly Error Shipped = Error.Locked("ORDER.SHIPPED", "The order is already on its way.");
 }
 
-/// <summary>An error that carries data.</summary>
+/// <summary>An error of the application: a kind of rate limit, so it answers 429 without any mapping.</summary>
 public sealed record QuotaExceeded(int Limit)
-    : Error("ORDER.QUOTA_EXCEEDED", $"At most {Limit} pieces per order.", ErrorKind.TooManyRequests);
+    : RateLimitError("ORDER.QUOTA_EXCEEDED", $"At most {Limit} pieces per order.");
 
 public sealed record SoldOut(int DaysToRestock);
 

@@ -1,4 +1,4 @@
-namespace Lukdrasil.Results;
+namespace Lukdrasil.Outcome;
 
 internal static class ResultGuard
 {

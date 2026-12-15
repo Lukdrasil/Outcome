@@ -12,7 +12,7 @@ using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 
-namespace Lukdrasil.Results.Tests;
+namespace Lukdrasil.Outcome.Tests;
 
 public sealed class HttpTests
 {
@@ -20,7 +20,7 @@ public sealed class HttpTests
 
     public sealed record OrderError(int Number);
 
-    public sealed record QuotaExceeded(int Limit) : Error("QUOTA.EXCEEDED", $"At most {Limit}.", ErrorKind.TooManyRequests);
+    public sealed record QuotaExceeded(int Limit) : RateLimitError("QUOTA.EXCEEDED", $"At most {Limit}.");
 
     [JsonPolymorphic, JsonDerivedType(typeof(Circle), "circle")]
     public abstract record Shape;
@@ -106,6 +106,7 @@ public sealed class HttpTests
         Assert.Equal(HttpStatusCode.NoContent, (await Get(() => Result.Success())).Status);
         Assert.Equal(HttpStatusCode.NoContent, (await Get(() => Result<Unit, Error>.Success(default))).Status);
         Assert.Equal(HttpStatusCode.NotFound, (await Get(Result () => _notFound)).Status);
+        Assert.Equal(HttpStatusCode.InternalServerError, (await Get(Result () => default)).Status);
     }
 
     [Fact]
@@ -137,31 +138,81 @@ public sealed class HttpTests
     [Fact]
     public async Task A_server_error_is_logged_and_its_description_stays_inside()
     {
-        var answer = await Get(Result<User> () => new Error("DB.DOWN", "db01.internal refused"));
+        var answer = await Get(Result<User> () => Error.Failure("DB.DOWN", "db01.internal refused"));
 
         Assert.Equal(HttpStatusCode.InternalServerError, answer.Status);
         Assert.DoesNotContain("db01", answer.Body, StringComparison.Ordinal);
         Assert.Contains("Error: Answered 500 for error DB.DOWN: db01.internal refused", answer.Log.Lines);
     }
 
-    // Bug 4: State.Invalid threw NotSupportedException. Every kind needs an answer.
-    [Theory]
-    [InlineData(ErrorKind.Failure, 500)]
-    [InlineData(ErrorKind.Invalid, 400)]
-    [InlineData(ErrorKind.Unauthorized, 401)]
-    [InlineData(ErrorKind.Forbidden, 403)]
-    [InlineData(ErrorKind.NotFound, 404)]
-    [InlineData(ErrorKind.Conflict, 409)]
-    [InlineData(ErrorKind.Unprocessable, 422)]
-    [InlineData(ErrorKind.TooManyRequests, 429)]
-    [InlineData(ErrorKind.Upstream, 502)]
-    [InlineData(ErrorKind.Unavailable, 503)]
-    public async Task Every_kind_has_a_status(ErrorKind kind, int status)
+    public static TheoryData<Error, int> Statuses => new()
     {
-        var answer = await Get(Result<User> () => new Error("C", "d", kind));
+        { Error.Invalid("C", "d"), 400 },
+        { Error.Unauthorized("C", "d"), 401 },
+        { Error.Forbidden("C", "d"), 403 },
+        { Error.NotFound("C", "d"), 404 },
+        { Error.Conflict("C", "d"), 409 },
+        { Error.Unprocessable("C", "d"), 422 },
+        { Error.Locked("C", "d"), 423 },
+        { Error.RateLimited("C", "d"), 429 },
+        { Error.Failure("C", "d"), 500 },
+        { Error.Upstream("C", "d"), 502 },
+        { Error.Unavailable("C", "d"), 503 },
+        { new QuotaExceeded(1), 429 },
+    };
+
+    // Bug 4: State.Invalid threw NotSupportedException. Every error needs an answer.
+    [Theory]
+    [MemberData(nameof(Statuses), DisableDiscoveryEnumeration = true)]
+    public async Task Every_error_has_a_status(Error error, int status)
+    {
+        var answer = await Get(Result<User> () => error);
 
         Assert.Equal(status, (int)answer.Status);
         Assert.Equal(status, Json(answer.Body).GetProperty("status").GetInt32());
+    }
+
+    [Fact]
+    public async Task The_data_of_an_error_reaches_the_client_but_not_from_a_server_error()
+    {
+        Assert.Equal(10, Json((await Get(Result () => _notFound.With("limit", 10))).Body).GetProperty("limit").GetInt32());
+        Assert.DoesNotContain("db01", (await Get(Result () => Error.Failure("C", "d").With("host", "db01"))).Body, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Created_at_answers_201_with_the_address()
+    {
+        static void Map(WebApplication app)
+        {
+            app.MapGet("/now", () => Result.Success(new User(1, "Ada")).CreatedAt(u => $"/users/{u.Id}"));
+            app.MapGet("/later", () => Task.FromResult(Result.Success(new User(2, "Bob"))).CreatedAtAsync(u => $"/users/{u.Id}"));
+            app.MapGet("/failed", () => ((Result<User>)_notFound).CreatedAt(u => $"/users/{u.Id}"));
+        }
+
+        Assert.Equal((HttpStatusCode.Created, """{"id":1,"name":"Ada"}"""), await StatusAndBody(Map, "/now"));
+        Assert.Equal((HttpStatusCode.Created, """{"id":2,"name":"Bob"}"""), await StatusAndBody(Map, "/later"));
+        Assert.Equal(HttpStatusCode.NotFound, (await Send(Map, "/failed")).Status);
+
+        static async Task<(HttpStatusCode, string)> StatusAndBody(Action<WebApplication> map, string url)
+        {
+            var answer = await Send(map, url);
+            return (answer.Status, answer.Body);
+        }
+    }
+
+    [Fact]
+    public async Task A_status_for_a_base_type_covers_derived_errors_unless_they_have_their_own()
+    {
+        static void Application(ErrorMappingOptions o) => o.MapStatus<QuotaExceeded>(402).MapStatus<RateLimitError>(420);
+        static void Map(WebApplication app)
+        {
+            app.MapGet("/base", Result () => Error.RateLimited("C", "d"));
+            app.MapGet("/derived", Result () => new QuotaExceeded(1));
+        }
+
+        Assert.Equal(420, (int)(await Send(Map, "/base", application: Application)).Status);
+        Assert.Equal(402, (int)(await Send(Map, "/derived", application: Application)).Status);
+        Assert.Equal(420, (int)(await Get(Result () => new QuotaExceeded(1), o => o.MapStatus<RateLimitError>(420))).Status);
     }
 
     // Bugs 8 and 9: validation crashed or answered status 0, and lost the name of the field.
@@ -181,7 +232,7 @@ public sealed class HttpTests
     [Fact]
     public async Task A_status_code_can_be_changed()
     {
-        var answer = await Get(Result<User> () => Error.Validation("name", "Required."), o => o.MapStatus(ErrorKind.Invalid, 422));
+        var answer = await Get(Result<User> () => Error.Validation("name", "Required."), o => o.MapStatus<InvalidError>(422));
 
         Assert.Equal(HttpStatusCode.UnprocessableEntity, answer.Status);
     }
@@ -213,7 +264,7 @@ public sealed class HttpTests
             RouteGroupBuilder root = app.MapGroup("").WithErrorMapping(o => o.OnError<Error>(e => TypedResults.Text($"root {e.Code}")));
             RouteGroupBuilder module = root.MapGroup("").WithErrorMapping(
                 o => o.OnError<Error>(e => e.Code == "MINE" ? TypedResults.Text("module") : null));
-            module.MapGet("/x/{code}", Result<User> (string code) => new Error(code, "d"));
+            module.MapGet("/x/{code}", Result<User> (string code) => Error.Failure(code, "d"));
         }
 
         Assert.Equal("module", (await Send(Map, "/x/MINE")).Body);
@@ -248,12 +299,12 @@ public sealed class HttpTests
     public async Task The_application_sets_the_default_and_a_group_overrides_it()
     {
         static void Application(ErrorMappingOptions o) => o
-            .MapStatus(ErrorKind.NotFound, 410)
+            .MapStatus<NotFoundError>(410)
             .OnError<OrderError>(e => TypedResults.Conflict(e.Number));
         static void Map(WebApplication app)
         {
             app.MapGet("/app", Result () => _notFound);
-            app.MapGet("/group", Result () => _notFound).WithErrorMapping(o => o.MapStatus(ErrorKind.NotFound, 404));
+            app.MapGet("/group", Result () => _notFound).WithErrorMapping(o => o.MapStatus<NotFoundError>(404));
             app.MapGet("/order", Result<User, OrderError> () => new OrderError(7));
         }
 
@@ -265,18 +316,19 @@ public sealed class HttpTests
     [Fact]
     public async Task OpenApi_lists_the_announced_errors_with_the_mapped_status()
     {
-        var answer = await Send(app => app.MapGroup("").WithErrorMapping(o => o.MapStatus(ErrorKind.Invalid, 422))
-            .MapGet("/x", Result () => Result.Success()).ProducesErrors(ErrorKind.Invalid, ErrorKind.NotFound), "/openapi/v1.json");
+        var answer = await Send(app => app.MapGroup("").WithErrorMapping(o => o.MapStatus<InvalidError>(422)).ProducesError<NotFoundError>()
+            .MapGet("/x", Result () => Result.Success())
+                .ProducesError<InvalidError>().ProducesError<UnprocessableError>().ProducesError<QuotaExceeded>(), "/openapi/v1.json");
 
         JsonElement responses = Json(answer.Body).GetProperty("paths").GetProperty("/x").GetProperty("get").GetProperty("responses");
-        Assert.Equal(["204", "404", "422"], responses.EnumerateObject().Select(p => p.Name).Order());
+        Assert.Equal(["204", "404", "422", "429"], responses.EnumerateObject().Select(p => p.Name).Order());
         Assert.True(responses.GetProperty("422").GetProperty("content").TryGetProperty("application/problem+json", out _));
     }
 
     [Fact]
     public async Task A_handler_that_returns_IResult_can_return_either()
     {
-        var answer = await Get(IResult () => _notFound.ToHttpResult(), o => o.MapStatus(ErrorKind.NotFound, 410));
+        var answer = await Get(IResult () => _notFound.ToHttpResult(), o => o.MapStatus<NotFoundError>(410));
         Assert.Equal(HttpStatusCode.Gone, answer.Status);
 
         Assert.Equal("5", (await Send(app => app.MapGet("/x", IResult () => Result.Success(5)))).Body);

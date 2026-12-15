@@ -1,6 +1,6 @@
 using System.Text.Json;
 
-namespace Lukdrasil.Results.Tests;
+namespace Lukdrasil.Outcome.Tests;
 
 public class ResultTests
 {
@@ -94,7 +94,7 @@ public class ResultTests
     {
         Assert.Equal("Success", Result.Success().ToString());
         Assert.Equal("Success(5)", Parse("5").ToString());
-        Assert.StartsWith("Failure(Error { Code = USER.NOT_FOUND", Check(false).ToString(), StringComparison.Ordinal);
+        Assert.StartsWith("Failure(NotFoundError { Code = USER.NOT_FOUND", Check(false).ToString(), StringComparison.Ordinal);
         Assert.Equal("Failure(boom)", Result<int, string>.Failure("boom").ToString());
         Assert.Contains("UNINITIALIZED", default(Result<int>).ToString(), StringComparison.Ordinal);
         Assert.Equal("Uninitialized", default(Result<int, string>).ToString());
@@ -110,7 +110,7 @@ public class ResultTests
         Assert.Throws<NotSupportedException>(() => JsonSerializer.Deserialize<Result<int>>("{}"));
     }
 
-    // Bug 2: Map, Bind and MapError dropped the state. The kind now lives in the error, so it cannot get lost.
+    // Bug 2: Map, Bind and MapError dropped the state. The type of the error replaced it, so it cannot get lost.
     [Fact]
     public void Combinators_keep_the_error()
     {
@@ -119,7 +119,7 @@ public class ResultTests
         Assert.Same(_notFound, failed.Map(v => v + 1).Error);
         Assert.Same(_notFound, failed.Bind(v => Parse("1")).Error);
         Assert.Same(_notFound, failed.Bind(v => Result.Success()).Error);
-        Assert.Equal(ErrorKind.NotFound, failed.MapError(e => e with { Code = "X" }).Error.Kind);
+        Assert.IsType<NotFoundError>(failed.MapError(e => e with { Code = "X" }).Error);
         Assert.Equal("USER.NOT_FOUND", failed.MapError(e => e.Code).Map(v => v + 1).Error);
         Assert.Equal("USER.NOT_FOUND", failed.MapError(e => e.Code).Bind(v => Result<int, string>.Success(1)).Error);
     }
@@ -142,7 +142,7 @@ public class ResultTests
         Result bound = Result.Success().Bind(() => Check(false));
 
         Assert.False(bound.IsSuccess);
-        Assert.Equal(ErrorKind.NotFound, bound.Error.Kind);
+        Assert.IsType<NotFoundError>(bound.Error);
         Assert.Same(_notFound, Result.Success().Bind<int>(() => _notFound).Error);
         Assert.Same(_notFound, Check(false).Bind(() => throw new InvalidOperationException("must not run")).Error);
         Assert.Equal("USER.NOT_FOUND", Check(false).MapError(e => e.Code).Error);
@@ -157,10 +157,11 @@ public class ResultTests
 
         Result combined = Result.Combine(Result.Success(), name, age);
 
-        Assert.Equal(["name", "age"], Assert.IsType<ValidationError>(combined.Error).Fields.Select(f => f.Field));
-        Assert.Single(((ValidationError)name.Error).Fields);
+        Assert.Equal(["name", "age"], Assert.IsType<InvalidError>(combined.Error).Fields.Select(f => f.Field));
+        Assert.Single(((InvalidError)name.Error).Fields);
         Assert.True(Result.Combine(Result.Success(), Result.Success()).IsSuccess);
         Assert.Same(_notFound, Result.Combine(name, _notFound, age).Error);
+        Assert.Equal("OTHER", Result.Combine(name, Error.Invalid("OTHER", "Not about a field.")).Error.Code);
     }
 
     // Bug 10: ContinueWith wrapped the exception in an AggregateException.
@@ -185,6 +186,44 @@ public class ResultTests
         Assert.True((await Load(1).BindAsync(_ => Task.FromResult(Result.Success()))).IsSuccess);
         Assert.Equal(3, (await Load(1).MapErrorAsync(e => e.Code)
             .BindAsync(v => Task.FromResult(Result<int, string>.Success(v + 1))).MapAsync(v => v + 1)).Value);
+    }
+
+    [Fact]
+    public async Task Async_steps_on_a_result_in_hand()
+    {
+        Result<int> failed = _notFound;
+
+        Assert.Equal(6, (await Parse("5").MapAsync(async v => { await Task.Yield(); return v + 1; })).Value);
+        Assert.Same(_notFound, (await failed.MapAsync(Task.FromResult)).Error);
+        Assert.Same(_notFound, (await failed.BindAsync(v => Task.FromResult(Result.Success()))).Error);
+        Assert.Equal(5, (await Check(true).BindAsync(() => Task.FromResult(Parse("5")))).Value);
+        Assert.Same(_notFound, (await Check(false).BindAsync(() => Task.FromResult(Result.Success()))).Error);
+    }
+
+    [Fact]
+    public async Task Async_chain_starts_from_a_result_without_a_value()
+    {
+        static Task<Result> Save(bool ok) => Task.FromResult(Check(ok));
+
+        Assert.Equal(6, (await Save(true).BindAsync(() => Parse("5")).MapAsync(v => Task.FromResult(v + 1))).Value);
+        Assert.True((await Save(true).BindAsync(() => Save(true)).BindAsync(() => Check(true))).IsSuccess);
+        Assert.Same(_notFound, (await Save(false).BindAsync(() => Task.FromResult(Parse("5"))).BindAsync(v => Check(true))).Error);
+        Assert.Equal("USER.NOT_FOUND", (await Save(false).MapErrorAsync(e => e.Code)).Error);
+    }
+
+    [Fact]
+    public async Task Ensure_checks_a_success_and_passes_a_failure_on()
+    {
+        Error odd = Error.Conflict("ODD", "d");
+        Result<int> failed = _notFound;
+
+        Assert.Equal(4, Parse("4").Ensure(v => v % 2 == 0, odd).Value);
+        Assert.Same(odd, Parse("5").Ensure(v => v % 2 == 0, odd).Error);
+        Assert.Equal("ODD.5", Parse("5").Ensure(v => v % 2 == 0, v => Error.Conflict($"ODD.{v}", "d")).Error.Code);
+        Assert.Same(_notFound, failed.Ensure(_ => throw new InvalidOperationException("must not run"), odd).Error);
+        Assert.Same(odd, (await Task.FromResult(Parse("5")).EnsureAsync(v => v % 2 == 0, odd)).Error);
+        Assert.Equal("odd 5", Result<int, string>.Success(5).Ensure(v => v % 2 == 0, v => $"odd {v}").Error);
+        Assert.Equal("odd", (await Task.FromResult(Result<int, string>.Success(5)).EnsureAsync(v => v % 2 == 0, "odd")).Error);
     }
 
     [Fact]

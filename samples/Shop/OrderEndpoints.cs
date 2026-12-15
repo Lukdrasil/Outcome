@@ -1,4 +1,4 @@
-using Lukdrasil.Results;
+using Lukdrasil.Outcome;
 
 namespace Shop;
 
@@ -9,15 +9,14 @@ public static class OrderEndpoints
         RouteGroupBuilder orders = app.MapGroup("/orders").WithErrorMapping(MapErrors);
 
         orders.MapGet("/{id:int}", (int id, OrderService service) => service.FindAsync(id))
-            .ProducesErrors(ErrorKind.NotFound);
+            .ProducesError<NotFoundError>();
 
         orders.MapPost("/", (PlaceOrder request, OrderService service) =>
-                service.PlaceAsync(request).CreatedAt(order => $"/orders/{order.Id}"))
-            .ProducesErrors(ErrorKind.Invalid, ErrorKind.TooManyRequests);
+                service.PlaceAsync(request).CreatedAtAsync(order => $"/orders/{order.Id}"))
+            .ProducesError<InvalidError>().ProducesError<QuotaExceeded>();
 
         orders.MapDelete("/{id:int}", (int id, OrderService service) => service.CancelAsync(id))
-            .ProducesErrors(ErrorKind.NotFound)
-            .ProducesProblem(StatusCodes.Status423Locked);
+            .ProducesError<NotFoundError>().ProducesError<LockedError>();
 
         orders.MapGet("/stock/{product}", (string product, OrderService service) => service.CheckStock(product));
     }

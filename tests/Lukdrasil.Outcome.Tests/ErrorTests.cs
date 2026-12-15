@@ -1,0 +1,63 @@
+namespace Lukdrasil.Outcome.Tests;
+
+public class ErrorTests
+{
+    public sealed record DoorLocked(string Owner) : LockedError("DOOR.LOCKED", "Locked.");
+
+    // No default branch: this does not compile when a case is missing.
+    private static string Case(Error error) => error switch
+    {
+        InvalidError => "invalid",
+        UnauthorizedError => "unauthorized",
+        ForbiddenError => "forbidden",
+        NotFoundError => "not found",
+        ConflictError => "conflict",
+        RateLimitError => "rate limit",
+        UnavailableError => "unavailable",
+        FailureError => "failure",
+    };
+
+    [Fact]
+    public void A_switch_over_the_cases_is_exhaustive_and_covers_derived_errors()
+    {
+        Assert.Equal("not found", Case(Error.NotFound("C", "d")));
+        Assert.Equal("invalid", Case(Error.Unprocessable("C", "d")));
+        Assert.Equal("unavailable", Case(Error.Upstream("C", "d")));
+        Assert.Equal("conflict", Case(new DoorLocked("Ada")));
+    }
+
+    [Fact]
+    public void Validation_errors_compare_by_fields()
+    {
+        Assert.Equal(Error.Validation("a", "m", "c"), Error.Validation("a", "m", "c"));
+        Assert.Equal(Error.Validation("a", "m").GetHashCode(), Error.Validation("a", "m").GetHashCode());
+        Assert.NotEqual(Error.Validation("a", "m"), Error.Validation("b", "m"));
+        Assert.NotEqual<Error>(new InvalidError("C", "d") { Fields = [new("a", "m")] }, new InvalidError("C", "d"));
+    }
+
+    [Fact]
+    public void Errors_of_different_types_or_details_differ()
+    {
+        Assert.NotEqual(Error.Conflict("C", "d"), Error.Locked("C", "d"));
+        Assert.NotEqual(Error.Conflict("C", "d"), Error.NotFound("C", "d"));
+        Assert.NotEqual<Error>(new DoorLocked("Ada"), new DoorLocked("Bob"));
+        Assert.Equal(Error.Conflict("C", "d").With("a", 1), Error.Conflict("C", "d").With("a", 1));
+        Assert.NotEqual(Error.Conflict("C", "d").With("a", 1), Error.Conflict("C", "d").With("a", 2));
+    }
+
+    [Fact]
+    public void With_adds_data_and_keeps_the_original_and_the_type()
+    {
+        Error original = new DoorLocked("Ada");
+        Error changed = original.With("until", 5).With("by", "Bob");
+
+        Assert.Empty(original.Details);
+        Assert.Equal("Ada", Assert.IsType<DoorLocked>(changed).Owner);
+        Assert.Equal(["until", "by"], changed.Details.Keys);
+        Assert.Contains("until = 5", changed.ToString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Validation_error_needs_a_field() =>
+        Assert.Throws<ArgumentException>(() => Error.Validation([]));
+}
