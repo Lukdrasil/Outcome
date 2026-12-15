@@ -1,0 +1,181 @@
+<!DOCTYPE html>
+<html lang="cs"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Lukdrasil.Outcome: mapa API</title><style>
+:root{color-scheme:light dark;--fg:var(--foreground,light-dark(#1d2025,#e8e9ec));--dim:var(--muted-foreground,light-dark(#5f6672,#a0a6b1));--line:var(--border,light-dark(#dcdfe5,#363a43));
+--panel:var(--card,light-dark(#f7f8fa,#1e2127));--code:var(--code-background,light-dark(#f4f5f8,#1a1d22));--ok:var(--success,light-dark(#1a7f4b,#4cc38a));--bad:var(--destructive,light-dark(#c2372e,#f2766d));--hi:var(--info,light-dark(#2563c9,#7aa7f7));--r:var(--radius,8px);--mono:var(--font-mono,ui-monospace,monospace)}
+*{box-sizing:border-box}body{margin:0;color:var(--fg);font:15px/1.55 var(--font-sans,system-ui,sans-serif)}
+h2{font-size:22px;line-height:1.25;margin:52px 0 6px}h2:first-child{margin-top:0}h3{font-size:15.5px;margin:0 0 4px;display:flex;gap:8px;align-items:center}h3.plain{margin-top:30px}h4{margin:0 0 6px;font-size:15px}h4 small,.dim{color:var(--dim);font-weight:400}h5{margin:6px 0 2px;font-size:13px;color:var(--dim);font-weight:600}
+p{margin:0 0 10px;max-width:68ch}code,pre{font-family:var(--mono);font-size:12.5px}p code{background:var(--code);padding:1px 4px;border-radius:4px}i{font-style:normal}
+pre{margin:0;padding:12px 14px;background:var(--code);border-radius:var(--r);overflow-x:auto;line-height:1.55}.k{color:var(--hi)}.s{color:var(--ok)}.c{color:var(--dim)}.g{color:var(--ok)}.r{color:var(--bad)}
+.n{display:inline-grid;place-items:center;min-width:20px;height:20px;padding:0 5px;border-radius:10px;border:1px solid var(--hi);color:var(--hi);font:600 11.5px/1 var(--mono);flex:none}
+.ex{margin:20px 0 28px}
+.map{display:grid;grid-template-columns:1fr 18px 1fr 18px 1fr;gap:10px 4px;align-items:stretch;margin-top:12px}.arrow{display:grid;place-items:center;color:var(--dim)}
+.col{background:var(--panel);border:1px solid var(--line);border-radius:var(--r);padding:12px;min-width:0}.col ul{list-style:none;margin:0;padding:0}.col li{display:grid;grid-template-columns:1fr auto;gap:0 6px;padding:7px 0;border-top:1px solid var(--line);align-items:center}
+.col li code{font-weight:600;overflow-wrap:anywhere}.col li>span:not(.n){grid-column:1;color:var(--dim);font-size:12.5px;line-height:1.35}.col li>.n{grid-column:2;grid-row:1/3}
+.wide{grid-column:1/-1}.two{display:grid;grid-template-columns:1fr 1fr;gap:0 24px}
+.ops{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin:12px 0}.op{background:var(--panel);border:1px solid var(--line);border-radius:var(--r);padding:12px;min-width:0}.op b{font:600 14px var(--mono)}.op p{margin:2px 0 8px;font-size:13px;line-height:1.4;color:var(--dim)}.op code{font-size:11.5px;overflow-wrap:anywhere}
+svg{display:block;width:100%;height:auto;margin-bottom:8px}path.ok,path.bad,path.neu{fill:none;stroke-width:3;stroke-linecap:round}.ok{stroke:var(--ok)}.bad{stroke:var(--bad)}.neu{stroke:var(--fg)}.node{fill:var(--panel);stroke-width:3}.nok{stroke:var(--ok)}.nbad{stroke:var(--bad)}.nneu{stroke:var(--fg)}
+.cases{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:12px 0}.case{display:grid;grid-template-columns:42px 1fr;gap:10px;background:var(--panel);border:1px solid var(--line);border-radius:var(--r);padding:10px 12px;min-width:0}.case strong,.case em{font:700 15px/1.5 var(--mono);color:var(--bad)}.case b{font:600 13.5px/1.6 var(--mono)}.case small{display:block;color:var(--dim);font-size:13px}.case code{overflow-wrap:anywhere;font-size:12px}.case .sub{margin-top:7px;padding-top:7px;border-top:1px dashed var(--line);font:13px var(--mono);overflow-wrap:anywhere}.case .sub em{font-size:13px}
+.resps{margin-top:4px}.resp{display:grid;grid-template-columns:42px 1fr;gap:8px;padding:7px 0 7px 14px;border-bottom:1px solid var(--line);align-items:baseline}.resp b{font:700 14px var(--mono)}.resp span{display:block;color:var(--dim);font:12px var(--mono)}.resp code{white-space:pre-wrap;overflow-wrap:anywhere}.st{color:var(--hi)}
+.path{list-style:none;margin:12px 0;padding:0}.path li{display:grid;grid-template-columns:28px 1fr 190px;gap:12px;padding:0 0 18px;position:relative}.path li:not(:last-child)::before{content:"";position:absolute;left:13px;top:28px;bottom:0;width:2px;background:var(--line)}.sn{display:grid;place-items:center;width:28px;height:28px;border-radius:50%;background:var(--panel);border:1px solid var(--line);font:600 13px var(--mono)}.path li div>b{display:block;line-height:28px}.path li div>span{color:var(--dim);font-size:13.5px}.by{line-height:28px;font-size:13.5px;color:var(--dim)}.by code{display:block;color:var(--hi);font-weight:600}.path li div>span code{color:var(--fg)}
+.nest{border:1px solid var(--line);border-radius:var(--r);padding:10px 12px;margin-top:10px;background:var(--panel)}.nest>b{display:inline-block;min-width:84px}.nest>code{overflow-wrap:anywhere}.nest.app{margin-bottom:24px}.nest.in{border-color:var(--hi)}
+@media(max-width:600px){.map,.two,.cases{grid-template-columns:1fr}.map .arrow{transform:rotate(90deg)}.ops{grid-template-columns:1fr 1fr}.path li{grid-template-columns:28px 1fr}.by{grid-column:2;line-height:1.5}}
+</style></head><body>
+<h2>Mapa API</h2>
+<p>Výsledek vytvoříš, zpracuješ a předáš dál. Čísla odkazují na příklady níže.</p>
+<div class="map">
+<div class="col"><h4>Vytvoř</h4><ul>
+<li><code>return value;</code><span>hodnota se převede sama</span><span class="n">2</span></li>
+<li><code>return Error.NotFound(…);</code><span>stejně tak chyba</span><span class="n">1</span></li>
+<li><code>Result.Success()</code><span>úspěch bez hodnoty</span><span class="n">3</span></li>
+<li><code>Error.Validation(…)</code><span>chyba u pole</span><span class="n">4</span></li>
+<li><code>Result.Combine(…)</code><span>víc kontrol najednou</span><span class="n">4</span></li></ul></div>
+<div class="arrow">→</div>
+<div class="col"><h4>Zpracuj</h4><ul>
+<li><code>from … select</code><span>několik kroků</span><span class="n">5</span></li>
+<li><code>Bind</code><span>další krok, může selhat</span><span class="n">6</span></li>
+<li><code>Ensure</code><span>podmínka</span><span class="n">6</span></li>
+<li><code>Map</code><span>změna hodnoty</span></li>
+<li><code>MapError</code><span>změna chyby</span></li></ul></div>
+<div class="arrow">→</div>
+<div class="col"><h4>Předej</h4><ul>
+<li><code>=&gt; service.Find(id)</code><span>rovnou z endpointu</span><span class="n">7</span></li>
+<li><code>CreatedAt</code><span>201 s adresou</span><span class="n">8</span></li>
+<li><code>TryGetValue</code><span>brzký návrat</span><span class="n">11</span></li>
+<li><code>switch</code><span>podle typu chyby</span><span class="n">12</span></li>
+<li><code>Match</code><span>jedna hodnota z obou</span><span class="n">13</span></li></ul></div>
+<div class="col wide"><h4>Uprav chybovou odpověď <small>nepovinné</small></h4><div class="two"><div><h5>V definici chyby</h5><ul>
+<li><code>.With(&quot;limit&quot;, 10)</code><span>jeden údaj navíc</span><span class="n">15</span></li>
+<li><code>WriteTo</code><span>údaje z vlastní chyby</span><span class="n">16</span></li>
+<li><code>[ErrorStatus(410)]</code><span>jiný status</span><span class="n">17</span></li>
+<li><code>PublicError</code><span>klient uvidí jinou chybu</span><span class="n">18</span></li></ul></div><div><h5>V nastavení aplikace</h5><ul>
+<li><code>MapStatus&lt;T&gt;</code><span>jiný status</span><span class="n">19</span></li>
+<li><code>CustomizeProblem&lt;T&gt;</code><span>údaje navíc</span><span class="n">20</span></li>
+<li><code>OnError&lt;T&gt;</code><span>jiná chyba nebo celá odpověď</span><span class="n">21</span></li>
+<li><code>ProducesError&lt;T&gt;</code><span>přesný status v OpenAPI</span><span class="n">9</span></li></ul></div></div></div>
+</div>
+
+<h2>Co dělají jednotlivé kroky</h2>
+<p><b class="g">Horní kolej</b> nese hodnotu, <b class="r">dolní</b> chybu. Jakmile výsledek sjede dolů, další kroky se přeskočí.</p>
+<div class="ops">
+<div class="op"><svg viewBox="0 0 200 54" role="img" aria-label="Map"><path class="bad" d="M4 42H196"/><path class="ok" d="M4 14H196"/><rect class="node nok" x="91" y="5" width="18" height="18" rx="4"/></svg><b>Map</b><p>Změní hodnotu. Selhat nemůže.</p><code>result.Map(o =&gt; o.Product)</code></div>
+<div class="op"><svg viewBox="0 0 200 54" role="img" aria-label="Bind"><path class="bad" d="M4 42H196"/><path class="bad" d="M100 14C122 14 118 42 142 42"/><path class="ok" d="M4 14H196"/><rect class="node nok" x="91" y="5" width="18" height="18" rx="4"/></svg><b>Bind</b><p>Spustí další krok, který může selhat.</p><code>result.Bind(o =&gt; Ship(o))</code></div>
+<div class="op"><svg viewBox="0 0 200 54" role="img" aria-label="Ensure"><path class="bad" d="M4 42H196"/><path class="bad" d="M100 14C122 14 118 42 142 42"/><path class="ok" d="M4 14H196"/><path class="node nok" d="M100 3L111 14L100 25L89 14Z"/></svg><b>Ensure</b><p>Nesplněná podmínka znamená chybu.</p><code>result.Ensure(o =&gt; !o.IsShipped, error)</code></div>
+<div class="op"><svg viewBox="0 0 200 54" role="img" aria-label="Combine"><path class="ok" d="M4 5C60 5 60 14 100 14"/><path class="ok" d="M4 14H196"/><path class="ok" d="M4 23C60 23 60 14 100 14"/><path class="bad" d="M100 14C122 14 118 42 142 42H196"/><rect class="node nok" x="91" y="5" width="18" height="18" rx="4"/></svg><b>Combine</b><p>Spojí 2 až 4 hodnoty. Chyby polí posbírá všechny.</p><code>Result.Combine(a, b, (a, b) =&gt; …)</code></div>
+<div class="op"><svg viewBox="0 0 200 54" role="img" aria-label="MapError"><path class="ok" d="M4 14H196"/><path class="bad" d="M4 42H196"/><rect class="node nbad" x="91" y="33" width="18" height="18" rx="4"/></svg><b>MapError</b><p>Nahradí chybu jinou.</p><code>result.MapError(e =&gt; other)</code></div>
+<div class="op"><svg viewBox="0 0 200 54" role="img" aria-label="Match"><path class="ok" d="M4 14H60C84 14 80 28 104 28"/><path class="bad" d="M4 42H60C84 42 80 28 104 28"/><path class="neu" d="M104 28H196"/><circle class="node nneu" cx="104" cy="28" r="9"/></svg><b>Match</b><p>Z obou kolejí udělá jednu hodnotu.</p><code>result.Match(o =&gt; …, e =&gt; …)</code></div>
+</div>
+<p class="dim">Pro asynchronní kroky mají metody příponu <code>Async</code>. Celý řetěz pak stačí počkat jedním <code>await</code>.</p>
+
+<h2>Osm druhů chyb</h2>
+<p>Druh určuje HTTP status. Pod čarou je přesnější varianta téhož druhu.</p>
+<div class="cases"><div class="case"><strong>400</strong><div><b>InvalidError</b><small>špatný vstup</small><code>Error.Invalid, Error.Validation</code><div class="sub"><em>422</em> UnprocessableError</div></div></div><div class="case"><strong>409</strong><div><b>ConflictError</b><small>stav to nedovoluje</small><code>Error.Conflict</code><div class="sub"><em>423</em> LockedError</div></div></div><div class="case"><strong>503</strong><div><b>UnavailableError</b><small>závislost neběží</small><code>Error.Unavailable</code><div class="sub"><em>502</em> UpstreamError</div></div></div><div class="case"><strong>500</strong><div><b>FailureError</b><small>naše chyba</small><code>Error.Failure</code></div></div><div class="case"><strong>401</strong><div><b>UnauthorizedError</b><small>nepřihlášený</small><code>Error.Unauthorized</code></div></div><div class="case"><strong>403</strong><div><b>ForbiddenError</b><small>nemá právo</small><code>Error.Forbidden</code></div></div><div class="case"><strong>404</strong><div><b>NotFoundError</b><small>neexistuje</small><code>Error.NotFound</code></div></div><div class="case"><strong>429</strong><div><b>RateLimitError</b><small>překročený limit</small><code>Error.RateLimited</code></div></div></div>
+<p>Popis chyby 5xx zůstane v logu, klient dostane jen kód:</p>
+<div class="resps"><div class="resp"><b class="r">500</b><div><span>GET /broken</span><code>{"title": "DB.DOWN", "status": 500}</code></div></div></div>
+
+<h2>Služba</h2>
+<p>O HTTP nic neví. Vrací hodnotu nebo chybu. Odpovědi u příkladů jsou ze skutečného běhu, jen bez standardního pole <code>type</code>.</p>
+<section class="ex"><h3><span class="n">1</span>Chyby na jednom místě</h3><pre><i class="k">public</i> <i class="k">static</i> <i class="k">class</i> OrderErrors
+{
+    <i class="k">public</i> <i class="k">static</i> <i class="k">readonly</i> Error NotFound = Error.NotFound(<i class="s">"ORDER.NOT_FOUND"</i>, <i class="s">"No such order."</i>);
+    <i class="k">public</i> <i class="k">static</i> <i class="k">readonly</i> Error Shipped = Error.Locked(<i class="s">"ORDER.SHIPPED"</i>, <i class="s">"The order is already on its way."</i>);
+    <i class="k">public</i> <i class="k">static</i> Error TooMany(<i class="k">int</i> limit) =&gt; Error.Conflict(<i class="s">"ORDER.TOO_MANY"</i>, <i class="s">$"At most {limit} open orders."</i>);
+}</pre></section>
+<section class="ex"><h3><span class="n">2</span>Vrať hodnotu nebo chybu</h3><p>Nic nebalíš, převod je automatický.</p><pre><i class="k">public</i> Result&lt;Order&gt; Find(<i class="k">int</i> id) =&gt;
+    _orders.TryGetValue(id, <i class="k">out</i> Order? order) ? order : OrderErrors.NotFound;</pre></section>
+<section class="ex"><h3><span class="n">3</span>Úspěch bez hodnoty</h3><p>Z endpointu odejde jako 204.</p><pre><i class="k">public</i> Result DeleteDraft(<i class="k">int</i> id) =&gt;
+    _orders.Remove(id) ? Result.Success() : OrderErrors.NotFound;</pre><div class="resps"><div class="resp"><b class="g">204</b><div><span>DELETE /orders/draft/3</span><code>bez obsahu</code></div></div></div></section>
+<section class="ex"><h3><span class="n">4</span>Kontrola vstupu</h3><p>Klient dostane chyby všech polí najednou. Výchozí status je 400, ukázka ho mění na 422 (příklad 19).</p><pre><i class="k">static</i> Result&lt;<i class="k">string</i>&gt; CheckProduct(<i class="k">string</i> product) =&gt;
+    product.Length &gt; 0 ? product : Error.Validation(<i class="s">"product"</i>, <i class="s">"Say what you want."</i>);
+
+<i class="k">static</i> Result&lt;<i class="k">int</i>&gt; CheckQuantity(<i class="k">int</i> quantity) =&gt;
+    quantity &gt; 0 ? quantity : Error.Validation(<i class="s">"quantity"</i>, <i class="s">"Order at least one piece."</i>);
+
+<i class="k">static</i> Result&lt;PlaceOrder&gt; Check(PlaceOrder request) =&gt; Result.Combine(
+    CheckProduct(request.Product),
+    CheckQuantity(request.Quantity),
+    (product, quantity) =&gt; <i class="k">new</i> PlaceOrder(product, quantity));</pre><div class="resps"><div class="resp"><b class="r">422</b><div><span>POST /orders</span><code>{"title": "VALIDATION.FAILED", "status": 422, "detail": "One or more validation errors occurred.", "errors": {"product": ["Say what you want."], "quantity": ["Order at least one piece."]}}</code></div></div></div></section>
+<section class="ex"><h3><span class="n">5</span>Několik kroků za sebou</h3><p>První chyba dotaz ukončí. Kroky můžou být synchronní i asynchronní.</p><pre><i class="k">public</i> Task&lt;Result&lt;Order&gt;&gt; PlaceAsync(PlaceOrder request) =&gt;
+    <i class="k">from</i> valid <i class="k">in</i> Check(request)              <i class="c">// Result&lt;PlaceOrder&gt;</i>
+    <i class="k">from</i> _ <i class="k">in</i> CheckQuota(valid.Quantity)      <i class="c">// Result</i>
+    <i class="k">from</i> order <i class="k">in</i> SaveAsync(valid)            <i class="c">// Task&lt;Result&lt;Order&gt;&gt;</i>
+    <i class="k">select</i> order;</pre><div class="resps"><div class="resp"><b class="r">429</b><div><span>POST /orders</span><code>{"title": "ORDER.QUOTA_EXCEEDED", "status": 429, "detail": "At most 10 pieces per order.", "limit": 10}</code></div></div></div></section>
+<section class="ex"><h3><span class="n">6</span>Totéž metodami</h3><p>Kratší, když krok potřebuje jen předchozí hodnotu.</p><pre><i class="k">public</i> Task&lt;Result&gt; CancelAsync(<i class="k">int</i> id) =&gt; FindAsync(id)
+    .EnsureAsync(order =&gt; !order.IsShipped, OrderErrors.Shipped)
+    .BindAsync(order =&gt; DeleteAsync(order.Id));</pre><div class="resps"><div class="resp"><b class="r">423</b><div><span>DELETE /orders/2</span><code>{"title": "ORDER.SHIPPED", "status": 423, "detail": "The order is already on its way.", "help": "https://example.com/conflicts"}</code></div></div></div></section>
+
+<h2>Endpoint</h2>
+<p>Výsledek i samotná chyba jsou <code>IResult</code>, takže je stačí vrátit.</p>
+<section class="ex"><h3><span class="n">7</span>Vrať, co vrátila služba</h3><pre>orders.MapGet(<i class="s">"/{id:int}"</i>, (<i class="k">int</i> id, OrderService service) =&gt; service.Find(id));</pre><div class="resps"><div class="resp"><b class="g">200</b><div><span>GET /orders/1</span><code>{"id": 1, "product": "lamp", "quantity": 2, "isShipped": false}</code></div></div><div class="resp"><b class="r">404</b><div><span>GET /orders/9</span><code>{"title": "ORDER.NOT_FOUND", "status": 404, "detail": "No such order."}</code></div></div></div></section>
+<section class="ex"><h3><span class="n">8</span>Založení s adresou</h3><pre>orders.MapPost(<i class="s">"/"</i>, (PlaceOrder request, OrderService service) =&gt;
+    service.PlaceAsync(request).CreatedAtAsync(order =&gt; <i class="s">$"/orders/{order.Id}"</i>));</pre><div class="resps"><div class="resp"><b class="g">201</b><div><span>POST /orders</span><code>Location: /orders/4
+{"id": 4, "product": "lamp", "quantity": 2, "isShipped": false}</code></div></div></div></section>
+<section class="ex"><h3><span class="n">9</span>Přesný status v OpenAPI</h3><p>Obecnou chybovou odpověď <code>default</code> má každý endpoint sám. Konkrétní status přidáš, jen když ho klient potřebuje.</p><pre>orders.MapGet(<i class="s">"/{id:int}/invoice"</i>, (<i class="k">int</i> id, OrderService service) =&gt; service.Find(id))
+    .ProducesError&lt;NotFoundError&gt;();</pre><div class="resps"><div class="resp"><b class="st">API</b><div><span>OpenAPI /orders/{id}</span><code>default 200</code></div></div><div class="resp"><b class="st">API</b><div><span>OpenAPI /orders/{id}/invoice</span><code>default 200 404</code></div></div></div></section>
+<section class="ex"><h3><span class="n">10</span>Chyba přímo jako odpověď</h3><p>Funguje i ve filtru endpointu.</p><pre>app.MapGroup(<i class="s">"/partner"</i>).AddEndpointFilter(<i class="k">async</i> (context, next) =&gt;
+    context.HttpContext.Request.Headers.ContainsKey(<i class="s">"X-Api-Key"</i>)
+        ? <i class="k">await</i> next(context)
+        : Error.Unauthorized(<i class="s">"API_KEY.MISSING"</i>, <i class="s">"Send the X-Api-Key header."</i>))</pre><div class="resps"><div class="resp"><b class="r">401</b><div><span>GET /partner</span><code>{"title": "API_KEY.MISSING", "status": 401, "detail": "Send the X-Api-Key header."}</code></div></div></div></section>
+
+<h2>Čtení výsledku v kódu</h2>
+<section class="ex"><h3><span class="n">11</span>Brzký návrat</h3><pre><i class="k">if</i> (!result.TryGetValue(<i class="k">out</i> <i class="k">var</i> order, <i class="k">out</i> <i class="k">var</i> error)) <i class="k">return</i> error;
+Use(order);</pre></section>
+<section class="ex"><h3><span class="n">12</span>Rozhodnutí podle typu</h3><p>Vlastní chyby vyjmenovávat nemusíš, každá spadne pod svůj druh nebo pod <code>Error</code>.</p><pre><i class="k">string</i> text = result <i class="k">switch</i>
+{
+    Order order =&gt; <i class="s">$"Order {order.Id}: {order.Product}"</i>,
+    NotFoundError =&gt; <i class="s">"No such order"</i>,
+    Error other =&gt; other.Description,
+};</pre></section>
+<section class="ex"><h3><span class="n">13</span>Jedna hodnota z obou možností</h3><pre>result.Match(order =&gt; <i class="s">$"{order.Quantity} pcs"</i>, error =&gt; <i class="s">$"failed: {error.Code}"</i>);</pre></section>
+<section class="ex"><h3><span class="n">14</span>V testu</h3><p>Chyby se porovnávají podle obsahu.</p><pre><i class="k">public</i> <i class="k">void</i> Unknown_order()
+{
+    Result&lt;Order&gt; result = <i class="k">new</i> OrderService().Find(9);
+
+    Assert.Equal(OrderErrors.NotFound, result.Error);
+}</pre></section>
+
+<h2>Vlastní chyby</h2>
+<p>Zdědíš z druhu, kam chyba patří. Status i existující <code>switch</code> pak fungují hned.</p>
+<section class="ex"><h3><span class="n">15</span>Jen údaj navíc, bez nového typu</h3><pre>Error.RateLimited(<i class="s">"ORDER.QUOTA"</i>, <i class="s">"Too many pieces."</i>).With(<i class="s">"limit"</i>, 10)</pre><div class="resps"><div class="resp"><b class="r">429</b><div><span>GET /with</span><code>{"title": "ORDER.QUOTA", "status": 429, "detail": "Too many pieces.", "limit": 10}</code></div></div></div></section>
+<section class="ex"><h3><span class="n">16</span>Vlastní typ s údaji</h3><pre><i class="k">public</i> <i class="k">sealed</i> <i class="k">record</i> QuotaExceeded(<i class="k">int</i> Limit)
+    : RateLimitError(<i class="s">"ORDER.QUOTA_EXCEEDED"</i>, <i class="s">$"At most {Limit} pieces per order."</i>)
+{
+    <i class="k">protected</i> <i class="k">override</i> <i class="k">void</i> WriteTo(ProblemDetails problem) =&gt; problem.Extensions[<i class="s">"limit"</i>] = Limit;
+}</pre><div class="resps"><div class="resp"><b class="r">429</b><div><span>POST /orders</span><code>{"title": "ORDER.QUOTA_EXCEEDED", "status": 429, "detail": "At most 10 pieces per order.", "limit": 10}</code></div></div></div></section>
+<section class="ex"><h3><span class="n">17</span>Jiný status než druh</h3><pre>[ErrorStatus(StatusCodes.Status410Gone)]
+<i class="k">public</i> <i class="k">sealed</i> <i class="k">record</i> Discontinued(<i class="k">string</i> Replacement)
+    : NotFoundError(<i class="s">"PRODUCT.DISCONTINUED"</i>, <i class="s">"No longer sold."</i>)
+{
+    <i class="k">protected</i> <i class="k">override</i> <i class="k">void</i> WriteTo(ProblemDetails problem) =&gt; problem.Extensions[<i class="s">"replacement"</i>] = Replacement;
+}</pre><div class="resps"><div class="resp"><b class="r">410</b><div><span>GET /orders/product/desk</span><code>{"title": "PRODUCT.DISCONTINUED", "status": 410, "detail": "No longer sold.", "replacement": "lamp"}</code></div></div></div></section>
+<section class="ex"><h3><span class="n">18</span>Skrytá chyba</h3><p>Klient se nedozví, že objednávka existuje. Původní chyba je v logu.</p><pre><i class="k">public</i> <i class="k">sealed</i> <i class="k">record</i> OtherCustomersOrder(<i class="k">int</i> Id)
+    : ForbiddenError(<i class="s">"ORDER.OTHER_CUSTOMER"</i>, <i class="s">$"Order {Id} belongs to somebody else."</i>)
+{
+    <i class="k">protected</i> <i class="k">override</i> Error PublicError =&gt; OrderErrors.NotFound;
+}</pre><div class="resps"><div class="resp"><b class="r">404</b><div><span>GET /orders/foreign/7</span><code>{"title": "ORDER.NOT_FOUND", "status": 404, "detail": "No such order."}</code></div></div></div></section>
+
+<h2>Cesta chyby k odpovědi</h2>
+<p>Kdo a kdy může do odpovědi zasáhnout:</p>
+<ol class="path">
+<li><span class="sn">1</span><div><b>Co klient smí vidět</b><span>Nahradí chybu jinou, původní jde do logu.</span></div><div class="by"><code>PublicError</code></div></li>
+<li><span class="sn">2</span><div><b>Odpoví někdo sám?</b><span>Vrácená chyba nebo odpověď se použije, <code>null</code> pokračuje dál. Pravidlo přesně pro typ skryté chyby vidí tu původní.</span></div><div class="by"><code>OnError&lt;T&gt;</code></div></li>
+<li><span class="sn">3</span><div><b>Status</b><span>Přesný typ, pak definice chyby, pak její druh. Později už ho změnit nejde.</span></div><div class="by"><code>MapStatus&lt;T&gt;</code> <code>[ErrorStatus]</code></div></li>
+<li><span class="sn">4</span><div><b>Údaje z chyby</b><span>U 5xx se vynechají.</span></div><div class="by"><code>With</code> <code>WriteTo</code></div></li>
+<li><span class="sn">5</span><div><b>Údaje z nastavení</b><span>Platí i pro 5xx.</span></div><div class="by"><code>CustomizeProblem&lt;T&gt;</code></div></li>
+<li><span class="sn">6</span><div><b>Odpověď</b><span>Když krok 4 nebo 5 přepíše status, knihovna vyhodí výjimku.</span></div><div class="by">problem details</div></li>
+</ol>
+
+<h3 class="plain">Kde se nastavuje</h3>
+<p>Bližší úroveň má přednost. Pravidlo přesně pro typ dané chyby ale vyhraje na kterékoli úrovni.</p>
+<div class="nest app"><b>Aplikace</b><code>Services.Configure&lt;ErrorMappingOptions&gt;(…)</code>
+<div class="nest"><b>Skupina</b><code>MapGroup(…).WithErrorMapping(…)</code>
+<div class="nest in"><b>Endpoint</b><code>MapGet(…).WithErrorMapping(…)</code></div></div></div>
+<section class="ex"><h3><span class="n">19</span>Pro celou aplikaci</h3><pre><i class="c">// celá aplikace: špatný vstup odpoví 422</i>
+builder.Services.Configure&lt;ErrorMappingOptions&gt;(o =&gt; o.MapStatus&lt;InvalidError&gt;(422));</pre><div class="resps"><div class="resp"><b class="r">422</b><div><span>POST /orders</span><code>{"title": "VALIDATION.FAILED", "status": 422, "detail": "One or more validation errors occurred.", "errors": {"product": ["Say what you want."], "quantity": ["Order at least one piece."]}}</code></div></div></div></section>
+<section class="ex"><h3><span class="n">20</span>Pro skupinu</h3><pre><i class="c">// skupina: ke každému konfliktu přidej odkaz na nápovědu</i>
+<i class="k">var</i> orders = app.MapGroup(<i class="s">"/orders"</i>).WithErrorMapping(o =&gt; o
+    .CustomizeProblem&lt;ConflictError&gt;((error, problem) =&gt; problem.Extensions[<i class="s">"help"</i>] = <i class="s">"https://example.com/conflicts"</i>));</pre><div class="resps"><div class="resp"><b class="r">423</b><div><span>DELETE /orders/2</span><code>{"title": "ORDER.SHIPPED", "status": 423, "detail": "The order is already on its way.", "help": "https://example.com/conflicts"}</code></div></div></div></section>
+<section class="ex"><h3><span class="n">21</span>Pro jeden endpoint</h3><pre><i class="c">// jeden endpoint: podle dat odpověz jinou chybou, null = nech to na knihovně</i>
+orders.MapPost(<i class="s">"/bulk/{limit:int}"</i>, (<i class="k">int</i> limit, OrderService service) =&gt; service.CheckQuota(99, limit))
+    .WithErrorMapping(o =&gt; o.OnError&lt;QuotaExceeded&gt;(error =&gt;
+        error.Limit == 0 ? Error.Forbidden(<i class="s">"ORDER.CLOSED"</i>, <i class="s">"No orders today."</i>) : <i class="k">null</i>));</pre><div class="resps"><div class="resp"><b class="r">403</b><div><span>POST /orders/bulk/0</span><code>{"title": "ORDER.CLOSED", "status": 403, "detail": "No orders today."}</code></div></div><div class="resp"><b class="r">429</b><div><span>POST /orders/bulk/10</span><code>{"title": "ORDER.QUOTA_EXCEEDED", "status": 429, "detail": "At most 10 pieces per order.", "limit": 10}</code></div></div></div></section>
+</body></html>
