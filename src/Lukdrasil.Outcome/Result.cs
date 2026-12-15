@@ -50,12 +50,12 @@ public readonly record struct Result : IResult, IEndpointMetadataProvider, Resul
     }
 
     /// <summary>
-    /// Succeeds when every result succeeds. Validation errors are merged into one; any other error wins over them,
-    /// the first one first.
+    /// Succeeds when every result succeeds. A single error is passed on as it is. Several validation errors are merged into one; any other
+    /// error wins over them, the first one first. An error type of your own is never merged, because it may define its own response.
     /// </summary>
     public static Result Combine(params ReadOnlySpan<Result> results)
     {
-        List<FieldError>? fields = null;
+        List<InvalidError> invalid = [];
         foreach (Result result in results)
         {
             if (result._isSuccess)
@@ -63,15 +63,20 @@ public readonly record struct Result : IResult, IEndpointMetadataProvider, Resul
                 continue;
             }
 
-            if (result.ErrorOrDefault is not InvalidError { Fields.Count: > 0 } invalid)
+            if (result.ErrorOrDefault is not InvalidError { Fields.Count: > 0 } error || error.GetType() != typeof(InvalidError))
             {
                 return result;
             }
 
-            (fields ??= []).AddRange(invalid.Fields);
+            invalid.Add(error);
         }
 
-        return fields is null ? Success() : Failure(Error.Validation(fields));
+        return invalid switch
+        {
+            [] => Success(),
+            [InvalidError only] => Failure(only),
+            _ => Failure(Error.Merge(invalid)),
+        };
     }
 
     /// <summary>

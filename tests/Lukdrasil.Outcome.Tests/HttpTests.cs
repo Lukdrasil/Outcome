@@ -55,6 +55,16 @@ public sealed class HttpTests
         protected override Error PublicError => new Endless(Number + 1);
     }
 
+    public sealed record WritesStatus() : ConflictError("C", "d")
+    {
+        protected override void WriteTo(ProblemDetails problem) => problem.Status = 418;
+    }
+
+    public sealed record HiddenInput() : InvalidError("INPUT.HIDDEN", "d")
+    {
+        protected override Error PublicError => Error.NotFound("ORDER.NOT_FOUND", "No such order.");
+    }
+
     [JsonPolymorphic, JsonDerivedType(typeof(Circle), "circle")]
     public abstract record Shape;
 
@@ -302,22 +312,22 @@ public sealed class HttpTests
     public async Task A_problem_can_be_changed_and_the_most_derived_type_has_the_last_word()
     {
         var answer = await Get(Result () => new QuotaExceeded(5), o => o
-            .CustomizeProblem<QuotaExceeded>((e, problem) => { problem.Extensions["limit"] = e.Limit; problem.Status = 402; })
-            .CustomizeProblem<Error>((_, problem) => { problem.Extensions["docs"] = "/docs"; problem.Status = 418; }));
+            .CustomizeProblem<QuotaExceeded>((e, problem) => { problem.Extensions["limit"] = e.Limit; problem.Title = "type"; })
+            .CustomizeProblem<Error>((_, problem) => { problem.Extensions["docs"] = "/docs"; problem.Title = "kind"; }));
 
-        Assert.Equal(HttpStatusCode.PaymentRequired, answer.Status);
+        Assert.Equal(HttpStatusCode.TooManyRequests, answer.Status);
         Assert.Equal(5, Json(answer.Body).GetProperty("limit").GetInt32());
         Assert.Equal("/docs", Json(answer.Body).GetProperty("docs").GetString());
-        Assert.Equal("QUOTA.EXCEEDED", Json(answer.Body).GetProperty("title").GetString());
-        Assert.Contains(answer.Log.Lines, l => l.StartsWith("Debug: Answered 402 for error QUOTA.EXCEEDED: QuotaExceeded {", StringComparison.Ordinal));
+        Assert.Equal("type", Json(answer.Body).GetProperty("title").GetString());
+        Assert.Contains(answer.Log.Lines, l => l.StartsWith("Debug: Answered 429 for error QUOTA.EXCEEDED: QuotaExceeded {", StringComparison.Ordinal));
     }
 
-    // A change of the status to 5xx came after the description had been written.
     [Fact]
-    public async Task A_problem_changed_to_a_server_error_keeps_the_error_inside()
+    public async Task An_error_mapped_to_a_server_error_stays_inside()
     {
         var answer = await Get(Result () => Error.Validation("name", "field secret").With("host", "db01"), o => o
-            .CustomizeProblem<Error>((_, problem) => { problem.Status = 502; problem.Extensions["docs"] = "/docs"; }));
+            .MapStatus<InvalidError>(502)
+            .CustomizeProblem<Error>((_, problem) => { problem.Extensions["docs"] = "/docs"; }));
 
         Assert.Equal(HttpStatusCode.BadGateway, answer.Status);
         Assert.Equal(["type", "title", "status", "docs"], Json(answer.Body).EnumerateObject().Select(p => p.Name));
@@ -325,14 +335,23 @@ public sealed class HttpTests
             && l.Contains("field secret", StringComparison.Ordinal) && l.Contains("db01", StringComparison.Ordinal));
     }
 
+    // OpenAPI and the log know the status before anything is written.
     [Fact]
-    public async Task Fields_stay_inside_when_the_status_is_mapped_to_a_server_error()
+    public async Task Only_the_mapping_and_the_error_type_decide_the_status()
     {
-        var answer = await Get(Result () => Error.Validation("name", "field secret"), o => o.MapStatus<InvalidError>(500));
+        var changed = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => Get(Result () => _notFound, o => o.CustomizeProblem<Error>((_, problem) => problem.Status = 409)));
+        Assert.Contains("MapStatus", changed.Message, StringComparison.Ordinal);
+        Assert.Contains("USER.NOT_FOUND", changed.Message, StringComparison.Ordinal);
 
-        Assert.DoesNotContain("secret", answer.Body, StringComparison.Ordinal);
-        Assert.Contains(answer.Log.Lines, l => l.Contains("name: field secret", StringComparison.Ordinal));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => Get(Result () => new WritesStatus()));
     }
+
+    // The response had the member twice.
+    [Fact]
+    public async Task Data_cannot_take_the_name_of_a_member_of_the_problem() =>
+        await Assert.ThrowsAsync<InvalidOperationException>(
+            () => Get(Result () => _notFound, o => o.CustomizeProblem<Error>((_, problem) => problem.Extensions["status"] = "gone")));
 
     [Fact]
     public async Task An_error_defines_its_status_and_data()
@@ -391,9 +410,52 @@ public sealed class HttpTests
             .WithErrorMapping(o => o.MapStatus<RateLimitError>(420).OnError<Error>(e => e.Code == "OTHER" ? TypedResults.Ok() : null));
         static void Handle(WebApplication app) => app.MapGet("/x", Result () => new QuotaExceeded(5))
             .WithErrorMapping(o => o.OnError<RateLimitError>(_ => TypedResults.Text("kind")));
+        static void Customize(WebApplication app) => app.MapGet("/x", Result () => new QuotaExceeded(5))
+            .WithErrorMapping(o => o.CustomizeProblem<RateLimitError>((_, problem) => problem.Title = "kind"));
 
         Assert.Equal(HttpStatusCode.PaymentRequired, (await Send(Map, application: o => o.MapStatus<QuotaExceeded>(402))).Status);
         Assert.Equal("type", (await Send(Handle, application: o => o.OnError<QuotaExceeded>(_ => TypedResults.Text("type")))).Body);
+        Assert.Equal("type", Json((await Send(Customize, application: o => o.CustomizeProblem<QuotaExceeded>((_, problem) => problem.Title = "type"))).Body)
+            .GetProperty("title").GetString());
+    }
+
+    // The second call got the original and with it what it hides.
+    [Fact]
+    public async Task A_public_error_of_the_same_type_is_the_only_one_a_mapping_sees()
+    {
+        List<string> seen = [];
+        await Get(Result () => new Reworded("secret"), o => o
+            .OnError<Reworded>(e => { seen.Add(e.Description); return null; })
+            .CustomizeProblem<Reworded>((e, _) => seen.Add(e.Description)));
+
+        Assert.Equal(["Public.", "Public."], seen);
+    }
+
+    // It ended with a stack overflow, which takes the whole process down.
+    [Fact]
+    public async Task A_handler_can_answer_with_another_error_and_is_not_asked_again()
+    {
+        Assert.Equal(HttpStatusCode.NotFound, (await Get(Result () => _notFound, o => o.OnError<Error>(e => e))).Status);
+        Assert.Equal(HttpStatusCode.NotFound, (await Get(Result () => _notFound, o => o.OnError<Error>(e => Result.Failure(e)))).Status);
+
+        var translated = await Get(Result () => new QuotaExceeded(5), o => o
+            .MapStatus<ConflictError>(418)
+            .OnError<Error>(_ => TypedResults.Text("never"))
+            .OnError<QuotaExceeded>(e => Error.Conflict("TRANSLATED", "d").With("limit", e.Limit)));
+        Assert.Equal(418, (int)translated.Status);
+        Assert.Equal("TRANSLATED", Json(translated.Body).GetProperty("title").GetString());
+        Assert.Equal(5, Json(translated.Body).GetProperty("limit").GetInt32());
+    }
+
+    [Fact]
+    public async Task Combine_keeps_what_the_only_error_defines()
+    {
+        Error hidden = new HiddenInput { Fields = [new("a", "secret")] };
+        var answer = await Get(Result () => Result.Combine(hidden, Result.Success()));
+
+        Assert.Equal(HttpStatusCode.NotFound, answer.Status);
+        Assert.DoesNotContain("secret", answer.Body, StringComparison.Ordinal);
+        Assert.DoesNotContain("secret", (await Get(Result () => Result.Combine(Error.Validation("b", "m"), hidden))).Body, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -474,10 +536,34 @@ public sealed class HttpTests
     [Fact]
     public async Task A_handler_that_returns_IResult_can_return_either()
     {
-        var answer = await Get(IResult () => _notFound.ToHttpResult(), o => o.MapStatus<NotFoundError>(410));
+        var answer = await Get(IResult () => _notFound, o => o.MapStatus<NotFoundError>(410));
         Assert.Equal(HttpStatusCode.Gone, answer.Status);
 
         Assert.Equal("5", (await Send(app => app.MapGet("/x", IResult () => Result.Success(5)))).Body);
+    }
+
+    // One such endpoint broke every request of the application.
+    [Fact]
+    public async Task A_handler_can_return_an_error_itself()
+    {
+        static void Map(WebApplication app)
+        {
+            app.MapGet("/ok", () => "ok");
+            app.MapGet("/error", () => Error.Conflict("C", "d"));
+            app.MapGet("/later", async Task<Error> () => { await Task.Yield(); return new OtherTenant("acme"); });
+            app.MapGet("/case", () => new NotFoundError("C", "d"));
+        }
+
+        Assert.Equal("ok", (await Send(Map, "/ok")).Body);
+        Assert.Equal(HttpStatusCode.Conflict, (await Send(Map, "/error")).Status);
+        Assert.DoesNotContain("acme", (await Send(Map, "/later")).Body, StringComparison.Ordinal);
+        Assert.Equal(HttpStatusCode.NotFound, (await Send(Map, "/case")).Status);
+
+        JsonElement paths = Json((await Send(Map, "/openapi/v1.json")).Body).GetProperty("paths");
+        foreach (string path in new[] { "/error", "/later", "/case" })
+        {
+            Assert.Equal(["default"], paths.GetProperty(path).GetProperty("get").GetProperty("responses").EnumerateObject().Select(p => p.Name));
+        }
     }
 
     [Fact]
@@ -496,6 +582,7 @@ public sealed class HttpTests
 
         Assert.Equal("""{"id":1,"name":"Ada"}""", (await Send(Map, "/mvc/1")).Body);
         Assert.Equal(HttpStatusCode.NotFound, (await Send(Map, "/mvc/0")).Status);
+        Assert.Equal(HttpStatusCode.Conflict, (await Send(Map, "/mvc/error")).Status);
     }
 
     [Fact]
@@ -527,7 +614,10 @@ public sealed class HttpTests
 
 public sealed class UsersController : ControllerBase
 {
-    [HttpGet("/mvc/{id}")]
+    [HttpGet("/mvc/{id:int}")]
     public Result<HttpTests.User> Find(int id) =>
         id > 0 ? new HttpTests.User(id, "Ada") : Error.NotFound("USER.NOT_FOUND", "No such user.");
+
+    [HttpGet("/mvc/error")]
+    public Error Fail() => Error.Conflict("C", "d");
 }

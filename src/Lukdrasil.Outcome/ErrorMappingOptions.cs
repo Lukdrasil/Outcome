@@ -9,10 +9,12 @@ namespace Lukdrasil.Outcome;
 /// </summary>
 public sealed class ErrorMappingOptions
 {
-    private readonly List<(Type ErrorType, Func<Error, HttpContext, IResult?> Handler)> _handlers = [];
+    // In the order of the calls. Which one wins is decided by ErrorMapping.
+    internal List<Rule<int>> Statuses { get; } = [];
 
-    private readonly List<(Type ErrorType, Action<Error, ProblemDetails> Change)> _problemChanges = [];
-    private readonly Dictionary<Type, int> _statuses = [];
+    internal List<Rule<Func<Error, HttpContext, IResult?>>> Handlers { get; } = [];
+
+    internal List<Rule<Action<Error, ProblemDetails>>> ProblemChanges { get; } = [];
 
     internal static ErrorMappingOptions Default { get; } = new ErrorMappingOptions()
         .MapStatus<InvalidError>(StatusCodes.Status400BadRequest)
@@ -33,25 +35,19 @@ public sealed class ErrorMappingOptions
     /// </summary>
     public ErrorMappingOptions MapStatus<TError>(int statusCode) where TError : Error
     {
-        _statuses[typeof(TError)] = statusCode;
+        Statuses.Add(new(typeof(TError), statusCode));
         return this;
     }
 
     /// <summary>
     /// Changes the default problem response of errors of type <typeparamref name="TError"/>, and types derived from it: adds data to
-    /// <see cref="ProblemDetails.Extensions"/>, or sets another status or title. The most derived type has the last word.
+    /// <see cref="ProblemDetails.Extensions"/>, or sets another title. The most derived type has the last word. The status cannot be changed
+    /// here, because OpenAPI would not know: use <see cref="MapStatus"/>.
     /// </summary>
     public ErrorMappingOptions CustomizeProblem<TError>(Action<TError, ProblemDetails> change) where TError : Error
     {
         ArgumentNullException.ThrowIfNull(change);
-        int position = _problemChanges.FindIndex(c => typeof(TError) != c.ErrorType && typeof(TError).IsAssignableFrom(c.ErrorType));
-        _problemChanges.Insert(position < 0 ? _problemChanges.Count : position, (typeof(TError), (error, problem) =>
-        {
-            if (error is TError typed)
-            {
-                change(typed, problem);
-            }
-        }));
+        ProblemChanges.Add(new(typeof(TError), (error, problem) => change((TError)error, problem)));
         return this;
     }
 
@@ -59,14 +55,12 @@ public sealed class ErrorMappingOptions
     /// Answers errors of type <typeparamref name="TError"/>, and types derived from it, with your own response. The most derived type
     /// is asked first, and of two handlers for one type the last one. Return <see langword="null"/> to leave the error to the next handler,
     /// then to the parent level and finally to the default problem response. To only change that one, use <see cref="CustomizeProblem"/>.
+    /// Return an <see cref="Error"/> to answer with that one instead; it gets its problem response and no handler is asked about it.
     /// </summary>
     public ErrorMappingOptions OnError<TError>(Func<TError, HttpContext, IResult?> handler) where TError : Error
     {
         ArgumentNullException.ThrowIfNull(handler);
-        int position = _handlers.FindIndex(h => h.ErrorType.IsAssignableFrom(typeof(TError)));
-        _handlers.Insert(
-            position < 0 ? _handlers.Count : position,
-            (typeof(TError), (error, httpContext) => error is TError typed ? handler(typed, httpContext) : null));
+        Handlers.Add(new(typeof(TError), (error, httpContext) => handler((TError)error, httpContext)));
         return this;
     }
 
@@ -76,35 +70,7 @@ public sealed class ErrorMappingOptions
         ArgumentNullException.ThrowIfNull(handler);
         return OnError<TError>((error, _) => handler(error));
     }
-
-    // Looks at the type and its base types, up to the last one.
-    internal int? StatusOf(Type errorType, Type last)
-    {
-        for (Type? type = errorType; type is not null; type = type == last ? null : type.BaseType)
-        {
-            if (_statuses.TryGetValue(type, out int statusCode))
-            {
-                return statusCode;
-            }
-        }
-
-        return null;
-    }
-
-    internal void Customize(Error error, bool exactTypeOnly, ProblemDetails problem)
-    {
-        foreach ((Type errorType, Action<Error, ProblemDetails> change) in _problemChanges)
-        {
-            if (!exactTypeOnly || errorType == error.GetType())
-            {
-                change(error, problem);
-            }
-        }
-    }
-
-    // Asks either the handlers for this very type, or those for its kind.
-    internal IResult? Handle(Error error, bool exactType, HttpContext httpContext) => _handlers
-        .Where(h => (h.ErrorType == error.GetType()) == exactType)
-        .Select(h => h.Handler(error, httpContext))
-        .FirstOrDefault(answer => answer is not null);
 }
+
+/// <summary>What to do with errors of a type and the types derived from it.</summary>
+internal readonly record struct Rule<T>(Type ErrorType, T Action);

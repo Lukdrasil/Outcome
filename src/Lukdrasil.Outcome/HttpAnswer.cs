@@ -4,7 +4,6 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.Metadata;
 using Microsoft.AspNetCore.Mvc;
-using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 
@@ -14,10 +13,8 @@ namespace Lukdrasil.Outcome;
 // endpoint, and so its group, known.
 internal static partial class HttpAnswer
 {
-    /// <summary>The member of a validation problem with the codes of the fields.</summary>
-    internal const string ErrorCodes = "errorCodes";
-
-    private const int MaxPublicErrors = 16;
+    // Marks the request while the answer of a handler is written.
+    private static readonly object _answeredByHandler = new();
 
     private static readonly MethodInfo _populate =
         typeof(HttpAnswer).GetMethod(nameof(Populate), BindingFlags.NonPublic | BindingFlags.Static)!;
@@ -34,12 +31,39 @@ internal static partial class HttpAnswer
         return answer.ExecuteAsync(httpContext);
     }
 
-    public static Task WriteErrorAsync(Error error, HttpContext httpContext)
+    public static async Task WriteErrorAsync(Error error, HttpContext httpContext)
     {
+        AnsweredError answered = new(error);
         ErrorMapping mapping = ErrorMapping.Of(httpContext);
-        List<Error> errors = WithPublicErrors(error);
-        IResult answer = Handle(errors, mapping, httpContext) ?? DefaultAnswer(errors, mapping, httpContext);
-        return answer.ExecuteAsync(httpContext);
+
+        // A handler may answer with another error or result, which comes back here. That one gets its problem: asking the handlers again
+        // could go on forever.
+        if (!httpContext.Items.ContainsKey(_answeredByHandler) && mapping.Handle(answered, httpContext) is { } answer)
+        {
+            if (answered.IsHidden)
+            {
+                LogHidden(Logger(httpContext), error.Code, error);
+            }
+
+            httpContext.Items[_answeredByHandler] = null;
+            try
+            {
+                await answer.ExecuteAsync(httpContext).ConfigureAwait(false);
+            }
+            finally
+            {
+                httpContext.Items.Remove(_answeredByHandler);
+            }
+
+            return;
+        }
+
+        int status = mapping.StatusOf(answered);
+        ProblemDetails problem = ProblemResponse.Create(answered, status, mapping);
+        // What the client does not learn from the response must be in the log of a production application.
+        LogLevel level = ProblemResponse.IsSecret(status) ? LogLevel.Error : answered.IsHidden ? LogLevel.Information : LogLevel.Debug;
+        LogAnswer(Logger(httpContext), level, status, error.Code, error);
+        await TypedResults.Problem(problem).ExecuteAsync(httpContext).ConfigureAwait(false);
     }
 
     /// <summary>Describes the success response to OpenAPI, and says that any other response is a problem.</summary>
@@ -58,9 +82,13 @@ internal static partial class HttpAnswer
             endpoint.Metadata.Add(new ProducesResponseTypeMetadata(StatusCodes.Status200OK, typeof(T), ["application/json"]));
         }
 
-        // It shows as application/json: ASP.NET would add a content type given here to the success response as well.
-        endpoint.Metadata.Add(new ProducesDefaultResponseTypeAttribute(typeof(ProblemDetails)));
+        DescribeProblem(endpoint);
     }
+
+    /// <summary>Says to OpenAPI that any response not listed is a problem.</summary>
+    // It shows as application/json: ASP.NET would add a content type given here to the success response as well.
+    public static void DescribeProblem(EndpointBuilder endpoint) =>
+        endpoint.Metadata.Add(new ProducesDefaultResponseTypeAttribute(typeof(ProblemDetails)));
 
     /// <summary>Announces the status of an error to OpenAPI, after the mapping of the groups and the application is known.</summary>
     public static void DescribeError(Type errorType, EndpointBuilder endpoint)
@@ -75,112 +103,6 @@ internal static partial class HttpAnswer
 
     private static void Populate<T>(MethodInfo method, EndpointBuilder endpoint) where T : IEndpointMetadataProvider =>
         T.PopulateMetadata(method, endpoint);
-
-    // The error, its public error, the public error of that one and so on. The client sees the last one.
-    private static List<Error> WithPublicErrors(Error error)
-    {
-        List<Error> errors = [error];
-        while (errors[^1].PublicError is { } next && !next.Equals(errors[^1]))
-        {
-            errors.Add(errors.Count < MaxPublicErrors
-                ? next
-                : throw new InvalidOperationException($"The {nameof(Error.PublicError)} of {error.GetType()} never ends."));
-        }
-
-        return errors;
-    }
-
-    private static IResult? Handle(List<Error> errors, ErrorMapping mapping, HttpContext httpContext)
-    {
-        // A handler for a whole kind must not see what an error hides; only one for that very type knows about it.
-        foreach (Error error in errors)
-        {
-            if (mapping.Handle(error, exactType: true, httpContext) is { } exact)
-            {
-                return Answered(error, exact);
-            }
-        }
-
-        return mapping.Handle(errors[^1], exactType: false, httpContext) is { } general ? Answered(errors[^1], general) : null;
-
-        IResult Answered(Error handled, IResult answer)
-        {
-            if (!ReferenceEquals(handled, errors[0]))
-            {
-                // The handler did not see the original, so nobody else can log it.
-                LogHidden(Logger(httpContext), errors[0].Code, errors[0]);
-            }
-
-            return answer;
-        }
-    }
-
-    private static IResult DefaultAnswer(List<Error> errors, ErrorMapping mapping, HttpContext httpContext)
-    {
-        Error original = errors[0];
-        int status = errors.Select(e => mapping.StatusOfVery(e.GetType())).FirstOrDefault(s => s is not null)
-            ?? mapping.StatusOf(errors[^1].GetType());
-        ProblemDetails problem = Problem(errors, status, mapping);
-        if (!IsServerError(status) && problem.Status is { } changed && IsServerError(changed))
-        {
-            // The change made it our own failure. Start again, so that nothing written for a client error stays in.
-            problem = Problem(errors, changed, mapping);
-        }
-
-        status = problem.Status ?? status;
-        // What the client does not learn from the response must be in the log of a production application.
-        LogLevel level = IsServerError(status) ? LogLevel.Error : errors.Count == 1 ? LogLevel.Debug : LogLevel.Information;
-        LogAnswer(Logger(httpContext), level, status, original.Code, original);
-        return TypedResults.Problem(problem);
-    }
-
-    private static ProblemDetails Problem(List<Error> errors, int status, ErrorMapping mapping)
-    {
-        Error error = errors[^1];
-        // What we say about our own failure may name hosts, paths or tables. It belongs to the log.
-        bool isPublic = !IsServerError(status);
-        ProblemDetails problem = isPublic && error is InvalidError { Fields.Count: > 0 } invalid ? Validation(invalid) : new ProblemDetails();
-        problem.Status = status;
-        problem.Title = string.IsNullOrWhiteSpace(error.Code) ? ReasonPhrases.GetReasonPhrase(status) : error.Code;
-        if (isPublic)
-        {
-            problem.Detail = error.Description;
-            foreach ((string name, object? value) in error.Details)
-            {
-                problem.Extensions[name] = value;
-            }
-
-            error.WriteTo(problem);
-        }
-
-        mapping.Customize(error, exactTypeOnly: false, problem);
-        foreach (Error hidden in errors.SkipLast(1).Reverse())
-        {
-            mapping.Customize(hidden, exactTypeOnly: true, problem);
-        }
-
-        return problem;
-    }
-
-    private static bool IsServerError(int status) => status >= StatusCodes.Status500InternalServerError;
-
-    private static HttpValidationProblemDetails Validation(InvalidError error)
-    {
-        HttpValidationProblemDetails problem = new(error.Fields
-            .GroupBy(f => f.Field, StringComparer.Ordinal)
-            .ToDictionary(g => g.Key, g => g.Select(f => f.Message).ToArray(), StringComparer.Ordinal));
-
-        Dictionary<string, string[]> codes = error.Fields
-            .Where(f => f.Code is not null)
-            .GroupBy(f => f.Field, StringComparer.Ordinal)
-            .ToDictionary(g => g.Key, g => g.Select(f => f.Code!).ToArray(), StringComparer.Ordinal);
-        if (codes.Count > 0)
-        {
-            problem.Extensions[ErrorCodes] = codes;
-        }
-
-        return problem;
-    }
 
     private static ILogger Logger(HttpContext httpContext) =>
         httpContext.RequestServices.GetRequiredService<ILoggerFactory>().CreateLogger("Lukdrasil.Outcome");

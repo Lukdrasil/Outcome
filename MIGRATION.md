@@ -55,7 +55,7 @@ of the rest. Neither application used `Lukdrasil.Validation`, so that part was c
 | `new Error(code, error.Severity, text)` | `error with { Code = code, Description = text }` |
 | `ValidationResult<T>`, `ExtendedError` | `Result<T>` with `Error.Validation(...)` |
 | `result.ToHttpResult()` | `result` |
-| `error.ToProblemDetails()` | `return error;`, or `error.ToHttpResult()` from a handler that returns `IResult` |
+| `error.ToProblemDetails()` | `return error;`, also from a handler that returns `IResult` |
 
 The status comes from the type of the error now, not from a `State` next to it.
 

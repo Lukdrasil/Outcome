@@ -1,8 +1,11 @@
-using System.Collections.Frozen;
+using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Text;
+using System.Text.Json.Serialization;
 
+using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Http.Metadata;
 using Microsoft.AspNetCore.Mvc;
 
 namespace Lukdrasil.Outcome;
@@ -19,14 +22,11 @@ namespace Lukdrasil.Outcome;
 /// <param name="Code">Stable machine-readable code, for example <c>USER.NOT_FOUND</c>.</param>
 /// <param name="Description">Human-readable description.</param>
 [Union]
-public closed record Error(string Code, string Description) : Error.IUnionMembers
+[JsonConverter(typeof(ErrorConverter))]
+public closed record Error(string Code, string Description) : IResult, IEndpointMetadataProvider, Error.IUnionMembers
 {
     // Before Uninitialized: static fields are initialized in this order, and that error reads it.
     private static readonly IReadOnlyDictionary<string, object?> _noDetails = new Dictionary<string, object?>();
-
-    // The members of the problem response. Data under such a name would appear in the JSON twice.
-    private static readonly FrozenSet<string> _reservedNames =
-        FrozenSet.Create(StringComparer.Ordinal, "type", "title", "status", "detail", "instance", "errors", HttpAnswer.ErrorCodes);
 
     // The error of default(Result): a result nobody assigned must never read as a success.
     internal static readonly Error Uninitialized =
@@ -42,7 +42,10 @@ public closed record Error(string Code, string Description) : Error.IUnionMember
     /// <example><code>protected override Error PublicError => OrderErrors.NotFound;</code></example>
     protected internal virtual Error PublicError => this;
 
-    /// <summary>Adds data of this error to its response. Not called for a 5xx, which tells the client the code only.</summary>
+    /// <summary>
+    /// Adds data of this error to its response. Not called for a 5xx, which tells the client the code only. The status cannot be changed here:
+    /// use <see cref="ErrorStatusAttribute"/>.
+    /// </summary>
     /// <example><code>protected override void WriteTo(ProblemDetails problem) => problem.Extensions["limit"] = Limit;</code></example>
     protected internal virtual void WriteTo(ProblemDetails problem)
     {
@@ -51,14 +54,9 @@ public closed record Error(string Code, string Description) : Error.IUnionMember
     /// <summary>Adds data for the client. The response carries it under this name.</summary>
     /// <exception cref="ArgumentException">The problem response has a member of that name, for example <c>status</c>.</exception>
     /// <example><code>return Error.RateLimited("ORDER.QUOTA", "Too many pieces.").With("limit", 10);</code></example>
-    public Error With(string name, object? value) => _reservedNames.Contains(name)
+    public Error With(string name, object? value) => ProblemResponse.IsMember(name)
         ? throw new ArgumentException($"'{name}' is a member of the problem response. Use another name.", nameof(name))
         : this with { Details = new Dictionary<string, object?>(Details, StringComparer.Ordinal) { [name] = value } };
-
-    /// <summary>
-    /// This error as a response, for a handler that returns <see cref="IResult"/>. A handler that returns a result does not need it.
-    /// </summary>
-    public IResult ToHttpResult() => Result.Failure(this);
 
     /// <summary>The input is wrong: 400.</summary>
     public static Error Invalid(string code, string description) => new InvalidError(code, description);
@@ -76,6 +74,12 @@ public closed record Error(string Code, string Description) : Error.IUnionMember
             ? new InvalidError("VALIDATION.FAILED", "One or more validation errors occurred.") { Fields = rejected }
             : throw new ArgumentException("A validation error needs at least one field.", nameof(fields));
     }
+
+    // The data of the first one wins, as its other properties would.
+    internal static Error Merge(IReadOnlyCollection<InvalidError> errors) => Validation(errors.SelectMany(e => e.Fields)) with
+    {
+        Details = errors.SelectMany(e => e.Details).DistinctBy(d => d.Key).ToDictionary(StringComparer.Ordinal),
+    };
 
     /// <summary>The input is well-formed but breaks a rule: 422.</summary>
     public static Error Unprocessable(string code, string description) => new UnprocessableError(code, description);
@@ -127,6 +131,10 @@ public closed record Error(string Code, string Description) : Error.IUnionMember
 
         return true;
     }
+
+    Task IResult.ExecuteAsync(HttpContext httpContext) => HttpAnswer.WriteErrorAsync(this, httpContext);
+
+    static void IEndpointMetadataProvider.PopulateMetadata(MethodInfo method, EndpointBuilder builder) => HttpAnswer.DescribeProblem(builder);
 
     object? IUnionMembers.Value => this;
 

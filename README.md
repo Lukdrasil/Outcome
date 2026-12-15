@@ -144,7 +144,8 @@ Result valid = Result.Combine(CheckName(name), CheckEmail(email));
 return Error.Validation(outcome.Errors.Select(e => new FieldError(e.PropertyName, e.ErrorMessage, e.ErrorCode)));
 ```
 
-`Combine` reports any other error before field errors, because then the fields do not matter.
+A single error comes out of `Combine` as it went in. Among several, any other error goes before field errors, because then the fields do not
+matter. An error type of your own is never merged with others, not even one derived from `InvalidError`.
 
 Attributes on a request type, checked by the `AddValidation()` of ASP.NET Core, answer before your handler runs. The error mapping below does
 not apply to that response.
@@ -195,7 +196,8 @@ app.MapGroup("/orders").WithErrorMapping(o => o
 | To | Use |
 | --- | --- |
 | answer an error with another status | `MapStatus<TError>` |
-| add data to the problem, or change its status or title | `CustomizeProblem<TError>` |
+| add data to the problem, or change its title | `CustomizeProblem<TError>` |
+| answer with another error | `OnError<TError>` that returns the error |
 | replace the whole response | `OnError<TError>`; return `null` to pass the error on |
 
 The status comes from the first of these that has one:
@@ -205,26 +207,36 @@ The status comes from the first of these that has one:
 3. `MapStatus` for its kind: `MapStatus<ConflictError>(400)` answers 400 to a `LockedError` too
 4. the table above
 
-`CustomizeProblem` runs after `WriteTo`, so it has the last word about the problem. `OnError` replaces the whole response, and one for a kind
-also replaces it for the errors that define their own output. An error with a `PublicError` is hidden from mapping of its kind; only a mapping
-for its very type applies. `ProducesError` does not know the public error, so announce that one.
+Nothing else changes it, so OpenAPI and the response agree. `CustomizeProblem` and `WriteTo` throw when they set `problem.Status`. Where the
+status depends on the data, answer with another error:
 
-A mapping for the very type wins on any level. Among the others, the endpoint goes before its groups and the groups before the application. On
-one level the most derived error type goes first, and of two calls for one type the last.
+```csharp
+.OnError<QuotaExceeded>(error => error.Limit == 0 ? Error.Forbidden("ORDER.CLOSED", "No orders today.") : null)
+```
 
-The library does not log an error that an `OnError` handler got. It does log one that was hidden from the handler by its `PublicError`.
+That error gets its problem response, and no handler is asked about it.
+
+Of several rules, one for the very type of the error wins on any level. Among the others, the endpoint goes before its groups and the groups
+before the application. On one level the most derived type goes first, and of two calls for one type the last. `CustomizeProblem` applies all
+of them, the strongest one last, and after `WriteTo`.
+
+An `OnError` for a kind also answers the errors that define their own output. An error with a `PublicError` is hidden from rules for its kind;
+only one for its very type applies. `ProducesError` does not know the public error, so announce that one.
+
+The library does not log an error that an `OnError` handler answered. It always logs one with a `PublicError`.
 
 [samples/Shop](https://github.com/Lukdrasil/Outcome/tree/main/samples/Shop) is a small application with most of this.
 
 ## Good to know
 
-- A handler that returns `IResult` can return a result as it is, and an error through `error.ToHttpResult()`.
+- `Result`, `Result<T>` and `Error` are all `IResult`, so a handler that returns `IResult` can return any of them.
 - The package references the ASP.NET Core shared framework, as `Lukdrasil.Result` did. A container that runs your app needs the `aspnet`
   image, not `runtime`, and Blazor WebAssembly cannot use the package.
 - The `default` response in OpenAPI is listed as `application/json`. The real one is `application/problem+json`, as ASP.NET Core does not let a
   library set it for that response only.
 - A failure that is not an error, such as a list of refused rows, does not fit a result. Use a union of your own: `union Import(Report, Refusals);`.
-- A result inside another object does not serialize to JSON; serialize the value or the error.
+- A result inside another object does not serialize to JSON; serialize the value or the error. The JSON of an error is for messages and
+  records of your own: it holds everything, also what a response leaves out.
 
 ## Migrating from Lukdrasil.Error, Lukdrasil.Result and Lukdrasil.Validation
 

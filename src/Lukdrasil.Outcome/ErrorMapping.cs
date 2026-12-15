@@ -8,7 +8,8 @@ using Microsoft.Extensions.Options;
 
 namespace Lukdrasil.Outcome;
 
-// The mapping in force at one endpoint: its own, that of its groups and that of the application. Which of them wins is decided here.
+// The mapping in force at one endpoint: its own, that of its groups and that of the application. Everything about which rule wins is here;
+// ErrorMappingOptions only holds the rules.
 internal sealed class ErrorMapping
 {
     private readonly List<ErrorMappingOptions> _closestFirst;
@@ -20,6 +21,8 @@ internal sealed class ErrorMapping
         {
             _closestFirst.Add(application.Value);
         }
+
+        _closestFirst.Add(ErrorMappingOptions.Default);
     }
 
     public static ErrorMapping Of(HttpContext httpContext) =>
@@ -28,9 +31,12 @@ internal sealed class ErrorMapping
     public static ErrorMapping Of(EndpointBuilder endpoint) =>
         new(endpoint.ApplicationServices, endpoint.Metadata.OfType<ErrorMappingOptions>());
 
+    public int StatusOf(AnsweredError error) =>
+        ForVeryTypes(error, o => o.Statuses).Select(r => (int?)r.Action).FirstOrDefault() ?? StatusOf(error.Public.GetType());
+
     public int StatusOf(Type errorType)
     {
-        // The closest type that states its status. A mapping of the types up to it is stronger, a mapping of its kind is weaker.
+        // The closest type that states its status. A rule for the types up to it is stronger, a rule for its kind is weaker.
         Type statedOn = errorType;
         ErrorStatusAttribute? stated;
         while ((stated = statedOn.GetCustomAttribute<ErrorStatusAttribute>(inherit: false)) is null && statedOn != typeof(Error))
@@ -38,28 +44,41 @@ internal sealed class ErrorMapping
             statedOn = statedOn.BaseType!;
         }
 
-        return StatusOfVery(errorType)
-            ?? MappedStatus(errorType, statedOn)
-            ?? stated?.StatusCode
-            ?? ErrorMappingOptions.Default.StatusOf(errorType, typeof(Error))!.Value;
+        List<Rule<int>> rules = [.. StrongestFirst(errorType, o => o.Statuses)];
+        return stated is null || statedOn.IsAssignableFrom(rules[0].ErrorType) ? rules[0].Action : stated.StatusCode;
     }
 
-    /// <summary>The status mapped for this very type, not for its kind.</summary>
-    public int? StatusOfVery(Type errorType) => MappedStatus(errorType, errorType);
+    /// <summary>The response of the strongest handler that has one.</summary>
+    public IResult? Handle(AnsweredError error, HttpContext httpContext) =>
+        StrongestFirst(error, o => o.Handlers).Select(r => r.Action(r.Error, httpContext)).FirstOrDefault(answer => answer is not null);
 
-    /// <summary>The response of the closest handler for this very type, or else for its kind.</summary>
-    public IResult? Handle(Error error, bool exactType, HttpContext httpContext) =>
-        _closestFirst.Select(level => level.Handle(error, exactType, httpContext)).FirstOrDefault(answer => answer is not null);
-
-    /// <summary>Changes the problem from the application to the endpoint, so that the closest level has the last word.</summary>
-    public void Customize(Error error, bool exactTypeOnly, ProblemDetails problem)
+    /// <summary>Makes every change of the problem. The strongest one is the last, so it has the last word.</summary>
+    public void Customize(AnsweredError error, ProblemDetails problem)
     {
-        for (int i = _closestFirst.Count - 1; i >= 0; i--)
+        foreach ((Error changed, Action<Error, ProblemDetails> change) in StrongestFirst(error, o => o.ProblemChanges).Reverse())
         {
-            _closestFirst[i].Customize(error, exactTypeOnly, problem);
+            change(changed, problem);
         }
     }
 
-    private int? MappedStatus(Type errorType, Type last) =>
-        _closestFirst.Select(level => level.StatusOf(errorType, last)).FirstOrDefault(status => status is not null);
+    // A rule for a whole kind must not see what an error hides; only a rule for that very type knows about it.
+    private IEnumerable<(Error Error, T Action)> StrongestFirst<T>(AnsweredError error, Func<ErrorMappingOptions, IEnumerable<Rule<T>>> rules) =>
+        ForVeryTypes(error, rules).Concat(StrongestFirst(error.Public.GetType(), rules)
+            .Where(rule => rule.ErrorType != error.Public.GetType())
+            .Select(rule => (error.Public, rule.Action)));
+
+    private IEnumerable<(Error Error, T Action)> ForVeryTypes<T>(AnsweredError error, Func<ErrorMappingOptions, IEnumerable<Rule<T>>> rules) =>
+        from asked in error.OriginalFirst
+        from rule in StrongestFirst(asked.GetType(), rules)
+        where rule.ErrorType == asked.GetType()
+        select (asked, rule.Action);
+
+    // The order of the rules: the very type on any level, then the closest level, on it the most derived type, and the last call for it.
+    private IEnumerable<Rule<T>> StrongestFirst<T>(Type errorType, Func<ErrorMappingOptions, IEnumerable<Rule<T>>> rules) => _closestFirst
+        .SelectMany(level => rules(level).Reverse()
+            .Where(rule => rule.ErrorType.IsAssignableFrom(errorType))
+            .OrderByDescending(rule => Depth(rule.ErrorType)))
+        .OrderByDescending(rule => rule.ErrorType == errorType);
+
+    private static int Depth(Type type) => type.BaseType is { } parent ? Depth(parent) + 1 : 0;
 }

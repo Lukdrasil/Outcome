@@ -145,6 +145,23 @@ public class ResultTests
         Assert.Equal("OTHER", Result.Combine(name, Error.Invalid("OTHER", "Not about a field.")).Error.Code);
     }
 
+    // Every validation error was built again, so its type, code and data were lost.
+    [Fact]
+    public void Combine_merges_only_plain_validation_errors()
+    {
+        Error name = Error.Validation("name", "Required.").With("hint", 1).With("name", 1);
+        Error age = Error.Validation("age", "Positive.").With("hint", 2).With("age", 2);
+        Error rule = new UnprocessableError("RULE", "d") { Fields = [new("a", "m")] };
+
+        Assert.Same(name, Result.Combine(Result.Success(), name).Error);
+        Assert.Same(rule, Result.Combine(rule, Result.Success()).Error);
+        Assert.Same(rule, Result.Combine(name, rule, age).Error);
+
+        Error merged = Result.Combine(name, age).Error;
+        Assert.Equal(["name", "age"], Assert.IsType<InvalidError>(merged).Fields.Select(f => f.Field));
+        Assert.Equal(new Dictionary<string, object?> { ["hint"] = 1, ["name"] = 1, ["age"] = 2 }, merged.Details);
+    }
+
     [Fact]
     public void Combine_makes_one_value_or_reports_the_fields_of_all()
     {

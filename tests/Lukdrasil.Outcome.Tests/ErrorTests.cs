@@ -1,3 +1,7 @@
+using System.Text.Json;
+
+using Microsoft.AspNetCore.Http;
+
 namespace Lukdrasil.Outcome.Tests;
 
 public class ErrorTests
@@ -63,6 +67,30 @@ public class ErrorTests
     [InlineData("errors")]
     public void With_rejects_the_members_of_the_problem_response(string name) =>
         Assert.Throws<ArgumentException>(() => Error.Conflict("C", "d").With(name, 5));
+
+    // It threw for the static type Error, and worked for the types derived from it.
+    [Fact]
+    public void An_error_serializes_with_the_members_of_its_own_type()
+    {
+        const string json = """{"Owner":"Ada","Code":"DOOR.LOCKED","Description":"Locked.","Details":{"until":5}}""";
+        Error error = new DoorLocked("Ada").With("until", 5);
+
+        Assert.Equal(json, JsonSerializer.Serialize(error));
+        Assert.Equal(json, JsonSerializer.Serialize((DoorLocked)error));
+        Assert.Equal($$"""{"Reason":{{json}}}""", JsonSerializer.Serialize(new { Reason = error }));
+        Assert.Equal("Ada", JsonSerializer.Deserialize<DoorLocked>(json)!.Owner);
+        Assert.Contains("derived", Assert.Throws<NotSupportedException>(() => JsonSerializer.Deserialize<Error>(json)).Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void An_error_stays_an_error_in_a_result_of_any_response()
+    {
+        Result<IResult> response = Error.Conflict("C", "d");
+        Result<object> anything = Error.Conflict("C", "d");
+
+        Assert.False(response.IsSuccess);
+        Assert.False(anything.IsSuccess);
+    }
 
     [Fact]
     public void Validation_error_prints_its_fields() =>
