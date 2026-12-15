@@ -20,6 +20,8 @@ public sealed class HttpTests
 
     public sealed record OrderError(int Number);
 
+    public sealed record QuotaExceeded(int Limit) : Error("QUOTA.EXCEEDED", $"At most {Limit}.", ErrorKind.TooManyRequests);
+
     [JsonPolymorphic, JsonDerivedType(typeof(Circle), "circle")]
     public abstract record Shape;
 
@@ -41,7 +43,8 @@ public sealed class HttpTests
         public void Dispose() { }
     }
 
-    private static async Task<(HttpStatusCode Status, string Body, LogSink Log)> Send(Action<WebApplication> map, string url = "/x", HttpMethod? method = null)
+    private static async Task<(HttpStatusCode Status, string Body, LogSink Log)> Send(
+        Action<WebApplication> map, string url = "/x", HttpMethod? method = null, Action<ErrorMappingOptions>? application = null)
     {
         LogSink log = new();
         WebApplicationBuilder builder = WebApplication.CreateBuilder();
@@ -49,6 +52,11 @@ public sealed class HttpTests
         builder.Logging.ClearProviders().SetMinimumLevel(LogLevel.Debug).AddProvider(log);
         builder.Services.AddOpenApi();
         builder.Services.AddControllers().AddApplicationPart(typeof(HttpTests).Assembly);
+        if (application is not null)
+        {
+            builder.Services.Configure(application);
+        }
+
         await using WebApplication app = builder.Build();
         app.MapOpenApi();
         map(app);
@@ -173,7 +181,7 @@ public sealed class HttpTests
     [Fact]
     public async Task A_status_code_can_be_changed()
     {
-        var answer = await Get(Result<User> () => Error.Validation("name", "Required."), o => o.StatusCodes[ErrorKind.Invalid] = 422);
+        var answer = await Get(Result<User> () => Error.Validation("name", "Required."), o => o.MapStatus(ErrorKind.Invalid, 422));
 
         Assert.Equal(HttpStatusCode.UnprocessableEntity, answer.Status);
     }
@@ -213,9 +221,62 @@ public sealed class HttpTests
     }
 
     [Fact]
+    public async Task The_most_derived_error_type_is_asked_first_whatever_the_order()
+    {
+        var answer = await Get(Result () => new QuotaExceeded(5), o => o
+            .OnError<Error>(_ => TypedResults.Text("general"))
+            .OnError<QuotaExceeded>(_ => TypedResults.Text("specific")));
+
+        Assert.Equal("specific", answer.Body);
+    }
+
+    [Fact]
+    public async Task A_problem_can_be_changed_and_the_most_derived_type_has_the_last_word()
+    {
+        var answer = await Get(Result () => new QuotaExceeded(5), o => o
+            .CustomizeProblem<QuotaExceeded>((e, problem) => { problem.Extensions["limit"] = e.Limit; problem.Status = 402; })
+            .CustomizeProblem<Error>((_, problem) => { problem.Extensions["docs"] = "/docs"; problem.Status = 418; }));
+
+        Assert.Equal(HttpStatusCode.PaymentRequired, answer.Status);
+        Assert.Equal(5, Json(answer.Body).GetProperty("limit").GetInt32());
+        Assert.Equal("/docs", Json(answer.Body).GetProperty("docs").GetString());
+        Assert.Equal("QUOTA.EXCEEDED", Json(answer.Body).GetProperty("title").GetString());
+        Assert.Contains("Debug: Answered 402 for error QUOTA.EXCEEDED: At most 5.", answer.Log.Lines);
+    }
+
+    [Fact]
+    public async Task The_application_sets_the_default_and_a_group_overrides_it()
+    {
+        static void Application(ErrorMappingOptions o) => o
+            .MapStatus(ErrorKind.NotFound, 410)
+            .OnError<OrderError>(e => TypedResults.Conflict(e.Number));
+        static void Map(WebApplication app)
+        {
+            app.MapGet("/app", Result () => _notFound);
+            app.MapGet("/group", Result () => _notFound).WithErrorMapping(o => o.MapStatus(ErrorKind.NotFound, 404));
+            app.MapGet("/order", Result<User, OrderError> () => new OrderError(7));
+        }
+
+        Assert.Equal(HttpStatusCode.Gone, (await Send(Map, "/app", application: Application)).Status);
+        Assert.Equal(HttpStatusCode.NotFound, (await Send(Map, "/group", application: Application)).Status);
+        Assert.Equal(HttpStatusCode.Conflict, (await Send(Map, "/order", application: Application)).Status);
+    }
+
+    [Fact]
+    public async Task OpenApi_lists_the_announced_errors_with_the_mapped_status()
+    {
+        var answer = await Send(app => app.MapGroup("").WithErrorMapping(o => o.MapStatus(ErrorKind.Invalid, 422))
+            .MapGet("/x", Result () => Result.Success()).ProducesErrors(ErrorKind.Invalid, ErrorKind.NotFound), "/openapi/v1.json");
+
+        JsonElement responses = Json(answer.Body).GetProperty("paths").GetProperty("/x").GetProperty("get").GetProperty("responses");
+        Assert.Equal(["204", "404", "422"], responses.EnumerateObject().Select(p => p.Name).Order());
+        Assert.True(responses.GetProperty("422").GetProperty("content").TryGetProperty("application/problem+json", out _));
+    }
+
+    [Fact]
     public async Task A_handler_that_returns_IResult_can_return_either()
     {
-        var answer = await Get(IResult () => _notFound.ToHttpResult(), o => o.StatusCodes[ErrorKind.NotFound] = 410);
+        var answer = await Get(IResult () => _notFound.ToHttpResult(), o => o.MapStatus(ErrorKind.NotFound, 410));
         Assert.Equal(HttpStatusCode.Gone, answer.Status);
 
         Assert.Equal("5", (await Send(app => app.MapGet("/x", IResult () => Result.Success(5)))).Body);

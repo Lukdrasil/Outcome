@@ -7,6 +7,7 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 
 namespace Lukdrasil.Results;
 
@@ -30,8 +31,8 @@ internal static partial class HttpAnswer
 
     public static Task WriteErrorAsync(object error, HttpContext httpContext)
     {
-        IReadOnlyList<ErrorMappingOptions> mappings =
-            httpContext.GetEndpoint()?.Metadata.GetOrderedMetadata<ErrorMappingOptions>() ?? [];
+        List<ErrorMappingOptions> mappings =
+            Mappings(httpContext.RequestServices, httpContext.GetEndpoint()?.Metadata.GetOrderedMetadata<ErrorMappingOptions>() ?? []);
 
         for (int i = mappings.Count - 1; i >= 0; i--)
         {
@@ -66,11 +67,27 @@ internal static partial class HttpAnswer
         {
             // The groups add their metadata after this method. A filter factory runs once they have, still before any request.
             endpoint.FilterFactories.Add((_, next) =>
-                endpoint.Metadata.OfType<ErrorMappingOptions>().Any(o => o.Handles(typeof(TError)))
+                Mappings(endpoint.ApplicationServices, endpoint.Metadata.OfType<ErrorMappingOptions>()).Exists(o => o.Handles(typeof(TError)))
                     ? next
                     : throw MissingHandler(typeof(TError)));
         }
     }
+
+    /// <summary>The error statuses an endpoint announces, after the status codes of its groups and the application are applied.</summary>
+    public static void DescribeErrors(ErrorKind[] kinds, EndpointBuilder endpoint)
+    {
+        List<ErrorMappingOptions> mappings = Mappings(endpoint.ApplicationServices, endpoint.Metadata.OfType<ErrorMappingOptions>());
+        foreach (int status in kinds.Select(kind => StatusOf(kind, mappings)).Distinct())
+        {
+            endpoint.Metadata.Add(new ProducesResponseTypeMetadata(status, typeof(ProblemDetails), ["application/problem+json"]));
+        }
+    }
+
+    // From the application to the endpoint: the last one is the closest.
+    private static List<ErrorMappingOptions> Mappings(IServiceProvider services, IEnumerable<ErrorMappingOptions> endpointMappings) =>
+        services.GetService<IOptions<ErrorMappingOptions>>() is { } application
+            ? [application.Value, .. endpointMappings]
+            : [.. endpointMappings];
 
     private static void Populate<T>(MethodInfo method, EndpointBuilder endpoint) where T : IEndpointMetadataProvider =>
         T.PopulateMetadata(method, endpoint);
@@ -79,21 +96,24 @@ internal static partial class HttpAnswer
         $"No HTTP mapping for the error type '{errorType}'. Register one on the endpoint or its group: "
         + $"WithErrorMapping(o => o.OnError<{errorType.Name}>(...)).");
 
-    private static IResult DefaultAnswer(Error error, IReadOnlyList<ErrorMappingOptions> mappings, HttpContext httpContext)
+    private static IResult DefaultAnswer(Error error, List<ErrorMappingOptions> mappings, HttpContext httpContext)
     {
         int status = StatusOf(error.Kind, mappings);
-        bool isServerError = status >= StatusCodes.Status500InternalServerError;
-        LogAnswer(
-            httpContext.RequestServices.GetRequiredService<ILoggerFactory>().CreateLogger("Lukdrasil.Results"),
-            isServerError ? LogLevel.Error : LogLevel.Debug, status, error.Code, error.Description);
-
         ProblemDetails problem = error is ValidationError validation ? Validation(validation) : new ProblemDetails();
         problem.Status = status;
         problem.Title = string.IsNullOrWhiteSpace(error.Code) ? ReasonPhrases.GetReasonPhrase(status) : error.Code;
         // The description of our own failure may name hosts, paths or tables. It belongs to the log.
-        problem.Detail = isServerError ? null : error.Description;
+        problem.Detail = IsServerError(status) ? null : error.Description;
+        mappings.ForEach(m => m.Customize(error, problem));
+
+        status = problem.Status ?? status;
+        LogAnswer(
+            httpContext.RequestServices.GetRequiredService<ILoggerFactory>().CreateLogger("Lukdrasil.Results"),
+            IsServerError(status) ? LogLevel.Error : LogLevel.Debug, status, error.Code, error.Description);
         return TypedResults.Problem(problem);
     }
+
+    private static bool IsServerError(int status) => status >= StatusCodes.Status500InternalServerError;
 
     private static HttpValidationProblemDetails Validation(ValidationError error)
     {
@@ -113,11 +133,11 @@ internal static partial class HttpAnswer
         return problem;
     }
 
-    private static int StatusOf(ErrorKind kind, IReadOnlyList<ErrorMappingOptions> mappings)
+    private static int StatusOf(ErrorKind kind, List<ErrorMappingOptions> mappings)
     {
         for (int i = mappings.Count - 1; i >= 0; i--)
         {
-            if (mappings[i].StatusCodes.TryGetValue(kind, out int status))
+            if (mappings[i].TryGetStatus(kind, out int status))
             {
                 return status;
             }

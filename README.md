@@ -32,7 +32,8 @@ app.MapGet("/users/{id}", (Guid id, UserService service, CancellationToken ct) =
 | an `Error` | problem details with the status of its `Kind` |
 | a `ValidationError` | the same, with `errors` per field |
 
-The success response in OpenAPI follows from the return type. Add the errors with the usual `.ProducesProblem(404)`.
+The success response in OpenAPI follows from the return type. Announce the errors with `.ProducesErrors(ErrorKind.NotFound)`;
+the status follows the error mapping.
 
 MVC actions can return results as well.
 
@@ -91,17 +92,48 @@ return Error.Validation(outcome.Errors.Select(e => new FieldError(e.PropertyName
 
 ## Changing how errors are answered
 
-Per endpoint or group. A nested group is asked first; return `null` to pass the error to its parent and then to the default.
+The same options work on three levels. The closest one wins: endpoint, then its groups, then the application, then the default.
 
 ```csharp
-RouteGroupBuilder api = app.MapGroup("/api").WithErrorMapping(o => o.StatusCodes[ErrorKind.Invalid] = 422);
+// the whole application
+builder.Services.Configure<ErrorMappingOptions>(o => o.MapStatus(ErrorKind.Invalid, 422));
 
-RouteGroupBuilder grants = api.MapGroup("/grants").WithErrorMapping(o => o
-    .OnError<Error>(GrantProblem.From)                                    // your own IResult
-    .OnError<OrderError>(e => TypedResults.Conflict(e.Message)));         // your own error type
+// a group, or a single endpoint
+app.MapGroup("/orders").WithErrorMapping(o => o
+    .CustomizeProblem<QuotaExceeded>((error, problem) => problem.Extensions["limit"] = error.Limit)
+    .OnError<StockError>(error => TypedResults.Conflict(error.Product)));
 ```
 
+| To | Use |
+| --- | --- |
+| answer a kind with another status | `MapStatus` |
+| add data to the problem, or change its status or title | `CustomizeProblem<TError>` |
+| replace the whole response, or answer your own error type | `OnError<TError>`; return `null` to pass the error on |
+
+The most derived error type goes first, whatever the order of the calls. `OnError` takes over the response completely, so the library does
+not log those errors.
+
 An endpoint that returns a custom error type without a handler fails when the routes are built, not on the first error.
+
+## Adding your own
+
+```csharp
+// an error with data
+public sealed record QuotaExceeded(int Limit)
+    : Error("ORDER.QUOTA_EXCEEDED", $"At most {Limit} pieces per order.", ErrorKind.TooManyRequests);
+
+// a factory next to Error.NotFound
+public static class AppErrors
+{
+    extension(Error)
+    {
+        public static Error Locked(string code, string description) => new LockedError(code, description);
+    }
+}
+```
+
+[samples/Shop](https://github.com/Lukdrasil/Results/tree/main/samples/Shop) is a small application that uses all of this: its own error category, errors
+with data, a union as the error type and its own steps in a chain of results.
 
 ## Good to know
 
