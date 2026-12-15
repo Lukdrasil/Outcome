@@ -3,7 +3,7 @@
 From `Lukdrasil.Error`, `Lukdrasil.Result` and `Lukdrasil.Validation`. The three packages become one, for .NET 11 only.
 
 The guide was checked on two real applications with 12 000 and 7 600 tests. The script did most of the edits; the compiler found nearly all
-of the rest.
+of the rest. Neither application used `Lukdrasil.Validation`, so that part was checked on small examples only.
 
 - [Order of work](#order-of-work)
 - [What replaces what](#what-replaces-what)
@@ -15,7 +15,8 @@ of the rest.
 ## Order of work
 
 1. Move the application to .NET 11. Start from a clean checkout, so that you can throw the result away and run the script again.
-2. In `Directory.Packages.props` replace the three packages with `Lukdrasil.Outcome`.
+2. In `Directory.Packages.props` replace the old packages (with `Lukdrasil.Validation.Fluent` there are four) with `Lukdrasil.Outcome`. Without that file, correct the
+   version in each project after the script has run.
 3. List the types you use as the second argument of `Result<T, TError>`:
 
    ```
@@ -153,6 +154,17 @@ If such a union is generic, add `where T : notnull`. Without it the compiler wan
 | `'Unit' does not contain …` in a lambda | The lambda has another mistake. Fix that one first |
 | `default(Result<T>)` | It is a failure now. Give it a value |
 
+### Validation
+
+The script changes the packages, the `using`s and `ValidationResult<T>`. These need your hand:
+
+| Before | Now |
+| --- | --- |
+| `ExtendedError(code, text, field)` | `new FieldError(field, text, code)`, inside `Error.Validation(...)` |
+| `new ValidationError(errors)`, `.Add(error)` | `Error.Validation(fields)` with all the fields |
+| `first.And(second)` | `Result.Combine(first, second, (a, b) => …)` |
+| `result.Validate<T, TValidator>()`, `failures.ToValidationError()` | run the validator, then `Error.Validation(outcome.Errors.Select(e => new FieldError(e.PropertyName, e.ErrorMessage, e.ErrorCode)))` |
+
 ## Tests
 
 - **Exact types.** `Assert.IsType<InvalidError>(result.Error)` fails for an error derived from it. Use `IsAssignableFrom`, or check the status
@@ -188,4 +200,4 @@ And always:
 - A success with `null` answers 204.
 - `Error.ToString()` starts with the type and has no severity: `FailureError { Code = …, Description = … }`. Look for it in stored audit
   records, alerts and log queries.
-- OpenAPI has a `default` problem response on every endpoint that returns a result. Generated clients may change.
+- OpenAPI has a `default` problem response on every minimal API endpoint that returns a result. Generated clients may change.

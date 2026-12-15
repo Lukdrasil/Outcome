@@ -90,29 +90,35 @@ def builder(s):
 def errors(s):
     return re.sub(r'\bnew(?: (?:Lukdrasil\.Error\.)?Error)?\((\s*)((?:[^(),"]|"(?:[^"\\]|\\.)*"|\([^()]*\))+?),(\s*)(?:Lukdrasil\.Error\.)?ErrorSeverity\.(\w+),\s*',
         lambda m:f'{KIND.get(m[4],FAILURE)}{m[1]}{m[2]},{m[3]}',s)
+# Every state but the successes and State.Error decided the status of a failure.
+DECIDING='Forbidden|Unauthorized|Invalid|NotFound|CriticalError|Unavailable'
 for root,ds,fs in os.walk('.'):
     ds[:]=[d for d in ds if d not in('bin','obj','.git','artifacts')]
     for f in fs:
         if not f.endswith(('.cs','.csproj','.razor')): continue
         p=os.path.join(root,f); raw=open(p,'rb').read(); s=raw.decode('utf-8-sig'); o=s
-        if not re.search(r'Lukdrasil\.(Error|Result|Validation|Outcome)\b|\b(Result<|ErrorBuilder|ErrorSeverity|VoidResult)',s): continue
+        if not re.search(r'Lukdrasil\.(Error|Result|Validation|Outcome)\b|\bValidation\.(Error|Fluent)\b|\b(Result<|ErrorBuilder|ErrorSeverity|VoidResult)',s): continue
         nl='\r\n' if '\r\n' in s else '\n'; s=s.replace('\r\n','\n')
         if f.endswith('.csproj'):
-            s=re.sub(r'.*<PackageReference Include="Lukdrasil\.Error" />\n','',s) if 'Include="Lukdrasil.Result"' in s else s.replace('Lukdrasil.Error','Lukdrasil.Outcome')
-            s=re.sub(r'.*<Using Include="Lukdrasil\.Error" />\n','',s)
-            s=s.replace('"Lukdrasil.Result"','"Lukdrasil.Outcome"')
+            for tag in 'PackageReference','Using':
+                # The first of the old packages becomes the new one, the others go.
+                first=iter([True])
+                s=re.sub(rf'.*<{tag} Include="(?:Lukdrasil\.(?:Error|Result|Validation(?:\.Fluent)?)|Validation\.(?:Error|Fluent))"[^>]*/>\n',
+                    lambda m:re.sub(r'Include="[^"]+"','Include="Lukdrasil.Outcome"',m[0]) if next(first,False) else '',s)
         else:
             s=builder(s); s=errors(s)
             s=re.sub(r'\bResult<T, Error>\.Success',r'Result<T, Error>.Success',s)
+            s=re.sub(r'\bValidationResult<',r'Result<',s)
             s=generics(s)
             s=re.sub(r'cref="Result\{(\w+), ?\w+\}',r'cref="Result{\1}',s)
             for n,line in enumerate(s.split('\n'),1):
-                if re.search(r'\bState\.(Forbidden|Unauthorized|Invalid|NotFound|CriticalError|Unavailable)\b',line): print(f'{p}:{n}: {line.strip()}')
-            s=re.sub(r',\s*(?:Lukdrasil\.Result\.)?State\.(Ok|OkWithContent|Created|Error|Forbidden|Unauthorized|Invalid|NotFound|NoContent|CriticalError|Unavailable)\b(?=\s*\))','',s)
+                if re.search(rf'\bState\.({DECIDING})\b',line): print(f'{p}:{n}: {line.strip()}')
+            s=re.sub(rf',\s*(?:Lukdrasil\.Result\.)?State\.(Ok|OkWithContent|Created|NoContent|Error|{DECIDING})\b(?=\s*\))','',s)
             s=re.sub(r'(?<=Success\()State\.(Ok|OkWithContent|Created|NoContent)\b(?=\))','',s)
             s=re.sub(r'\bLukdrasil\.(Result|Error)\.(?=[A-Z])','Lukdrasil.Outcome.',s)
-            s=s.replace('using Lukdrasil.Error;\n','using Lukdrasil.Outcome;\n' if 'using Lukdrasil.Result;' not in s else '')
-            s=s.replace('using Lukdrasil.Result;','using Lukdrasil.Outcome;')
+            first=iter([True])
+            s=re.sub(r'(?m)^using (?:Lukdrasil\.(?:Error|Result)|Validation\.(?:Error|Fluent));\n',
+                lambda m:'using Lukdrasil.Outcome;\n' if next(first,False) else '',s)
             s=re.sub(r'\bVoidResult\b','Unit',s)
             s=re.sub(r'\bResult\.Success\(new (?:[\w.]+\.)?(?:VoidResult|Unit)\(\)\)','Result.Success()',s)
         if s!=o.replace('\r\n','\n'): open(p,'wb').write((b'\xef\xbb\xbf' if raw.startswith(b'\xef\xbb\xbf') else b'')+s.replace('\n',nl).encode())

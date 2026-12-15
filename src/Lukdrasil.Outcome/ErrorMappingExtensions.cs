@@ -25,14 +25,16 @@ public static class ErrorMappingExtensions
 
     extension(RouteHandlerBuilder endpoint)
     {
-        /// <summary>Announces in OpenAPI an error the endpoint can answer with. The status code follows the error mapping.</summary>
+        /// <summary>Announces in OpenAPI an error the endpoint can answer with. The status code follows the error mapping.
+        /// For an error with a <see cref="Error.PublicError"/> announce the public one.</summary>
         /// <example><code>app.MapGet("/orders/{id}", Find).ProducesError&lt;NotFoundError&gt;();</code></example>
         public RouteHandlerBuilder ProducesError<TError>() where TError : Error => Announce<RouteHandlerBuilder, TError>(endpoint);
     }
 
     extension(RouteGroupBuilder group)
     {
-        /// <summary>Announces in OpenAPI an error every endpoint of the group can answer with. The status code follows the error mapping.</summary>
+        /// <summary>Announces in OpenAPI an error every endpoint of the group can answer with. The status code follows the error mapping.
+        /// For an error with a <see cref="Error.PublicError"/> announce the public one.</summary>
         public RouteGroupBuilder ProducesError<TError>() where TError : Error => Announce<RouteGroupBuilder, TError>(group);
     }
 

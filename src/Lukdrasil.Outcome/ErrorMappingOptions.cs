@@ -59,8 +59,8 @@ public sealed class ErrorMappingOptions
 
     /// <summary>
     /// Answers errors of type <typeparamref name="TError"/>, and types derived from it, with your own response. The most derived type
-    /// is asked first, and of two handlers for one type the last one. Return <see langword="null"/> to leave the error to the next handler, then to the parent level and finally to
-    /// the default problem response. To only change that one, use <see cref="CustomizeProblem"/>.
+    /// is asked first, and of two handlers for one type the last one. Return <see langword="null"/> to leave the error to the next handler,
+    /// then to the parent level and finally to the default problem response. To only change that one, use <see cref="CustomizeProblem"/>.
     /// </summary>
     public ErrorMappingOptions OnError<TError>(Func<TError, HttpContext, IResult?> handler) where TError : Error
     {
@@ -93,19 +93,23 @@ public sealed class ErrorMappingOptions
         return null;
     }
 
-    internal void Customize(Error error, ProblemDetails problem)
+    internal void Customize(Error error, bool exactTypeOnly, ProblemDetails problem)
     {
-        foreach ((_, Action<Error, ProblemDetails> change) in _problemChanges)
+        foreach ((Type errorType, Action<Error, ProblemDetails> change) in _problemChanges)
         {
-            change(error, problem);
+            if (!exactTypeOnly || errorType == error.GetType())
+            {
+                change(error, problem);
+            }
         }
     }
 
-    internal bool TryHandle(Error error, bool exactTypeOnly, HttpContext httpContext, [NotNullWhen(true)] out IResult? answer)
+    // Asks either the handlers for this very type, or those for its kind.
+    internal bool TryHandle(Error error, bool exactType, HttpContext httpContext, [NotNullWhen(true)] out IResult? answer)
     {
         foreach ((Type errorType, Func<Error, HttpContext, IResult?> handler) in _handlers)
         {
-            if ((!exactTypeOnly || errorType == error.GetType()) && handler(error, httpContext) is { } result)
+            if ((errorType == error.GetType()) == exactType && handler(error, httpContext) is { } result)
             {
                 answer = result;
                 return true;

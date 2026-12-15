@@ -45,6 +45,16 @@ public sealed class HttpTests
         protected override Error PublicError => this with { Description = "Public.", Secret = "" };
     }
 
+    public sealed record StepFailed(Error Cause) : FailureError(Cause.Code, Cause.Description)
+    {
+        protected override Error PublicError => Cause;
+    }
+
+    public sealed record Endless(int Number) : ConflictError("C", "endless secret")
+    {
+        protected override Error PublicError => new Endless(Number + 1);
+    }
+
     [JsonPolymorphic, JsonDerivedType(typeof(Circle), "circle")]
     public abstract record Shape;
 
@@ -372,6 +382,63 @@ public sealed class HttpTests
 
         Assert.Equal("No such order.", (await Get(Handler, o => o.OnError<Error>(e => TypedResults.Text(e.Description)))).Body);
         Assert.Equal("acme", (await Get(Handler, o => o.OnError<OtherTenant>(e => TypedResults.Text(e.Tenant)))).Body);
+    }
+
+    [Fact]
+    public async Task A_mapping_of_the_very_type_wins_over_a_closer_one_of_its_kind()
+    {
+        static void Map(WebApplication app) => app.MapGet("/x", Result () => new QuotaExceeded(5))
+            .WithErrorMapping(o => o.MapStatus<RateLimitError>(420).OnError<Error>(e => e.Code == "OTHER" ? TypedResults.Ok() : null));
+        static void Handle(WebApplication app) => app.MapGet("/x", Result () => new QuotaExceeded(5))
+            .WithErrorMapping(o => o.OnError<RateLimitError>(_ => TypedResults.Text("kind")));
+
+        Assert.Equal(HttpStatusCode.PaymentRequired, (await Send(Map, application: o => o.MapStatus<QuotaExceeded>(402))).Status);
+        Assert.Equal("type", (await Send(Handle, application: o => o.OnError<QuotaExceeded>(_ => TypedResults.Text("type")))).Body);
+    }
+
+    [Fact]
+    public async Task A_handler_that_passes_the_error_on_is_asked_once()
+    {
+        int calls = 0;
+        var answer = await Get(Result () => _notFound, o => o.OnError<NotFoundError>(_ => { calls++; return null; }));
+
+        Assert.Equal(HttpStatusCode.NotFound, answer.Status);
+        Assert.Equal(1, calls);
+    }
+
+    [Fact]
+    public async Task A_mapping_of_the_very_type_also_applies_to_an_error_with_a_public_one()
+    {
+        var answer = await Get(Result () => new OtherTenant("acme"), o => o
+            .MapStatus<OtherTenant>(451)
+            .CustomizeProblem<OtherTenant>((_, problem) => problem.Extensions["help"] = "/help"));
+
+        Assert.Equal(451, (int)answer.Status);
+        Assert.Equal("No such order.", Json(answer.Body).GetProperty("detail").GetString());
+        Assert.Equal("/help", Json(answer.Body).GetProperty("help").GetString());
+    }
+
+    [Fact]
+    public async Task An_error_hidden_by_a_handler_for_its_public_error_is_in_the_log()
+    {
+        var answer = await Get(Result () => new OtherTenant("acme"), o => o.OnError<NotFoundError>(_ => TypedResults.Text("gone")));
+
+        Assert.Equal("gone", answer.Body);
+        Assert.Contains(answer.Log.Lines, l => l.StartsWith("Information: ", StringComparison.Ordinal) && l.Contains("acme", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task A_public_error_that_hides_itself_stays_hidden()
+    {
+        foreach (Error error in new Error[] { new StepFailed(new OtherTenant("acme")), new StepFailed(new StepFailed(new OtherTenant("acme"))) })
+        {
+            var answer = await Get(Result () => error);
+
+            Assert.Equal(HttpStatusCode.NotFound, answer.Status);
+            Assert.DoesNotContain("acme", answer.Body, StringComparison.Ordinal);
+        }
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => Get(Result () => new Endless(0)));
     }
 
     [Fact]

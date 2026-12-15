@@ -33,10 +33,14 @@ app.MapGet("/users/{id}", (Guid id, UserService service, CancellationToken ct) =
 | an `Error` | problem details with the status of its type |
 | `Error.Validation(...)` | the same, with `errors` per field |
 
-OpenAPI needs no call either: the success response follows from the return type, and every endpoint documents a problem as its `default`
-response. Where a client needs the exact status, add `.ProducesError<NotFoundError>()`.
+OpenAPI needs no call either: the success response follows from the return type, and every minimal API endpoint documents a problem as its
+`default` response. Where a client needs the exact status, add `.ProducesError<NotFoundError>()`.
 
-MVC actions can return results as well.
+MVC actions can return results as well. There OpenAPI does not read the `default` response from a return type, so add it once for all of them:
+
+```csharp
+builder.Services.AddControllers(o => o.Filters.Add(new ProducesDefaultResponseTypeAttribute(typeof(ProblemDetails))));
+```
 
 ## Types
 
@@ -196,20 +200,21 @@ app.MapGroup("/orders").WithErrorMapping(o => o
 
 The status comes from the first of these that has one:
 
-1. `MapStatus` for this very error type
+1. `MapStatus` for this very error type, or for the type it inherits `[ErrorStatus]` from
 2. `[ErrorStatus]` on the error
 3. `MapStatus` for its kind: `MapStatus<ConflictError>(400)` answers 400 to a `LockedError` too
 4. the table above
 
 `CustomizeProblem` runs after `WriteTo`, so it has the last word about the problem. `OnError` replaces the whole response, and one for a kind
-also replaces it for the errors that define their own output. An error with a `PublicError` is hidden from mapping of its kind.
+also replaces it for the errors that define their own output. An error with a `PublicError` is hidden from mapping of its kind; only a mapping
+for its very type applies. `ProducesError` does not know the public error, so announce that one.
 
-Among mappings, the endpoint goes before its groups and the groups before the application. On one level the most derived error type goes first,
-and of two calls for one type the last.
+A mapping for the very type wins on any level. Among the others, the endpoint goes before its groups and the groups before the application. On
+one level the most derived error type goes first, and of two calls for one type the last.
 
-The library does not log an error that `OnError` answered.
+The library does not log an error that an `OnError` handler got. It does log one that was hidden from the handler by its `PublicError`.
 
-[samples/Shop](https://github.com/Lukdrasil/Outcome/tree/main/samples/Shop) is a small application that uses all of this.
+[samples/Shop](https://github.com/Lukdrasil/Outcome/tree/main/samples/Shop) is a small application with most of this.
 
 ## Good to know
 

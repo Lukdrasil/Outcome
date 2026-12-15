@@ -8,28 +8,28 @@ namespace Shop;
 public sealed class OrderService
 {
     private const int Quota = 10;
-    private const int SomebodyElses = 3;
+    private const int SomebodyElsesId = 3;
 
     private readonly ConcurrentDictionary<int, Order> _orders = new()
     {
         [1] = new(1, "lamp", 2),
         [2] = new(2, "desk", 1, IsShipped: true),
-        [SomebodyElses] = new(SomebodyElses, "lamp", 1),
+        [SomebodyElsesId] = new(SomebodyElsesId, "lamp", 1),
     };
 
     public async Task<Result<Order>> FindAsync(int id)
     {
         await Task.Yield();
         return !_orders.TryGetValue(id, out Order? order) ? OrderErrors.NotFound
-            : id == SomebodyElses ? new OtherCustomersOrder(id)
+            : id == SomebodyElsesId ? new OtherCustomersOrder(id)
             : order;
     }
 
     // Steps that can fail, one after another. The first failure ends the method.
     public Task<Result<Order>> PlaceAsync(PlaceOrder request) =>
-        from order in Result.Combine(Product(request.Product), Quantity(request.Quantity), (product, quantity) => new Order(0, product, quantity))
+        from order in Result.Combine(CheckProduct(request.Product), CheckQuantity(request.Quantity), (product, quantity) => new Order(0, product, quantity))
         from _ in CheckQuota(order)
-        from stock in CheckStock(order.Product)
+        from __ in CheckStock(order.Product)
         from saved in SaveAsync(order)
         select saved;
 
@@ -49,9 +49,9 @@ public sealed class OrderService
         return order;
     }
 
-    private static Result<string> Product(string product) =>
+    private static Result<string> CheckProduct(string product) =>
         string.IsNullOrWhiteSpace(product) ? Error.Validation("product", "Required.") : product;
 
-    private static Result<int> Quantity(int quantity) =>
+    private static Result<int> CheckQuantity(int quantity) =>
         quantity < 1 ? Error.Validation("quantity", "Must be positive.") : quantity;
 }

@@ -26,7 +26,7 @@ public closed record Error(string Code, string Description) : Error.IUnionMember
 
     // The members of the problem response. Data under such a name would appear in the JSON twice.
     private static readonly FrozenSet<string> _reservedNames =
-        FrozenSet.Create(StringComparer.Ordinal, "type", "title", "status", "detail", "instance", "errors", "errorCodes");
+        FrozenSet.Create(StringComparer.Ordinal, "type", "title", "status", "detail", "instance", "errors", HttpAnswer.ErrorCodes);
 
     // The error of default(Result): a result nobody assigned must never read as a success.
     internal static readonly Error Uninitialized =
@@ -36,9 +36,8 @@ public closed record Error(string Code, string Description) : Error.IUnionMember
     public IReadOnlyDictionary<string, object?> Details { get; private init; } = _noDetails;
 
     /// <summary>
-    /// What the client gets instead of this error; by default this error itself. The log keeps the original. An
-    /// <see cref="ErrorMappingOptions.OnError{TError}(Func{TError, HttpContext, IResult})"/> for this very type goes first; all other mapping
-    /// sees the public error. The public error of the public error is not asked.
+    /// What the client gets instead of this error; by default this error itself. When the public error has a public error too, the client gets
+    /// that one. The log keeps the original. A mapping for this very type still applies; a mapping for its kind sees the public error only.
     /// </summary>
     /// <example><code>protected override Error PublicError => OrderErrors.NotFound;</code></example>
     protected internal virtual Error PublicError => this;
