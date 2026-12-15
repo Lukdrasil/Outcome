@@ -1,10 +1,4 @@
 <Solution>
-  <Folder Name="/src/">
-    <Project Path="src/Lukdrasil.Results/Lukdrasil.Results.csproj" />
-    <Project Path="src/Lukdrasil.Results.AspNetCore/Lukdrasil.Results.AspNetCore.csproj" />
-  </Folder>
-  <Folder Name="/tests/">
-    <Project Path="tests/Lukdrasil.Results.Tests/Lukdrasil.Results.Tests.csproj" />
-    <Project Path="tests/Lukdrasil.Results.AspNetCore.Tests/Lukdrasil.Results.AspNetCore.Tests.csproj" />
-  </Folder>
+  <Project Path="src/Lukdrasil.Results/Lukdrasil.Results.csproj" />
+  <Project Path="tests/Lukdrasil.Results.Tests/Lukdrasil.Results.Tests.csproj" />
 </Solution>

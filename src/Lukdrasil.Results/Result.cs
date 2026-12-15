@@ -1,17 +1,21 @@
+using System.Reflection;
+using System.Runtime.CompilerServices;
 using System.Text.Json.Serialization;
+
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Http.Metadata;
 
 namespace Lukdrasil.Results;
 
 /// <summary>The outcome of an operation without a value: a success or an <see cref="Results.Error"/>.</summary>
 /// <remarks>
-/// On .NET 11 this is a C# union of <see cref="Unit"/> and <see cref="Results.Error"/>: <c>if (result is Error error) return error;</c>.
+/// This is a C# union of <see cref="Unit"/> and <see cref="Results.Error"/>: <c>if (result is Error error) return error;</c>.
 /// The default value is a failure.
 /// </remarks>
-#if NET11_0_OR_GREATER
-[System.Runtime.CompilerServices.Union]
-#endif
+[Union]
 [JsonConverter(typeof(NotSerializableConverter))]
-public readonly record struct Result : IOutcome, Result.IUnionMembers
+public readonly record struct Result : IResult, IEndpointMetadataProvider, Result.IUnionMembers
 {
     private readonly bool _isSuccess;
     private readonly Error? _error;
@@ -95,8 +99,11 @@ public readonly record struct Result : IOutcome, Result.IUnionMembers
     /// <inheritdoc/>
     public override string ToString() => _isSuccess ? "Success" : $"Failure({ErrorOrDefault})";
 
-    TOut IOutcome.Accept<TOut>(IOutcomeVisitor<TOut> visitor) =>
-        _isSuccess ? visitor.Success(default(Unit)) : visitor.Failure(ErrorOrDefault);
+    Task IResult.ExecuteAsync(HttpContext httpContext) =>
+        _isSuccess ? HttpAnswer.WriteValueAsync(default(Unit), httpContext) : HttpAnswer.WriteErrorAsync(ErrorOrDefault, httpContext);
+
+    static void IEndpointMetadataProvider.PopulateMetadata(MethodInfo method, EndpointBuilder builder) =>
+        HttpAnswer.Describe<Unit, Error>(method, builder);
 
     object? IUnionMembers.Value => _isSuccess ? default(Unit) : ErrorOrDefault;
 

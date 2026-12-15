@@ -1,7 +1,9 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
-    <Description>Result and Error types for .NET. Return a value or an error, with C# union support on .NET 11. No ASP.NET Core dependency.</Description>
-    <PackageTags>result;error;union;railway;validation</PackageTags>
-    <IsAotCompatible>true</IsAotCompatible>
+    <Description>Result and Error types for .NET 11 as C# unions. Return a value or an error; a minimal API endpoint can return the same result, and it becomes the HTTP response.</Description>
+    <PackageTags>result;error;union;validation;minimal-api;problem-details;openapi;aspnetcore</PackageTags>
   </PropertyGroup>
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+  </ItemGroup>
 </Project>

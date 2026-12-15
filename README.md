@@ -1,26 +1,14 @@
 # Lukdrasil.Results
 
-Return a value or an error, and let the endpoint turn it into a response.
+Return a value or an error. An endpoint can return the same result, and it becomes the HTTP response.
 
-| Package | Use it in | Depends on |
-| --- | --- | --- |
-| `Lukdrasil.Results` | domain, application, clients | nothing |
-| `Lukdrasil.Results.AspNetCore` | the project with the endpoints | ASP.NET Core |
+For .NET 11. The result types are C# unions and implement `IResult`, so there is nothing to register and nothing to convert.
 
-Both target `net10.0` and `net11.0`. On .NET 11 the result types are C# unions.
-
-## Quick start
-
-Turn the mapping on once, on the group that holds your API:
-
-```csharp
-using Lukdrasil.Results;
-
-RouteGroupBuilder api = app.MapGroup("/api").WithResultMapping();
-api.MapUserEndpoints();
+```
+dotnet add package Lukdrasil.Results
 ```
 
-After that, services and handlers return results and nothing converts them by hand:
+## Quick start
 
 ```csharp
 public static class UserErrors
@@ -33,7 +21,7 @@ public async Task<Result<User>> GetAsync(Guid id, CancellationToken ct) =>
     await db.Users.FindAsync([id], ct) is { } user ? user : UserErrors.NotFound;
 
 // The endpoint is the service call.
-users.MapGet("/{id}", (Guid id, UserService service, CancellationToken ct) => service.GetAsync(id, ct));
+app.MapGet("/users/{id}", (Guid id, UserService service, CancellationToken ct) => service.GetAsync(id, ct));
 ```
 
 | The handler returns | Response |
@@ -46,24 +34,26 @@ users.MapGet("/{id}", (Guid id, UserService service, CancellationToken ct) => se
 
 The success response in OpenAPI follows from the return type. Add the errors with the usual `.ProducesProblem(404)`.
 
+MVC actions can return results as well.
+
 ## Types
 
 - `Result`: success or `Error`
 - `Result<T>`: value or `Error`
 - `Result<T, TError>`: value or your own error type. `Result<Unit, TError>` has no value.
 
-Values and errors convert implicitly. On .NET 10 a value whose static type is an interface does not; use `Result.Success(value)`.
+Values and errors convert implicitly.
 
 A result is a struct and its default value is a failure, so a forgotten assignment never looks like a success.
 
 ## Reading a result
 
 ```csharp
-// .NET 10 and 11
-if (!result.TryGetValue(out var user, out var error)) return error;
-
-// .NET 11
 if (result is Error error) return error;
+Use(result.Value);
+
+// the same in one step
+if (!result.TryGetValue(out var user, out var error)) return error;
 
 string text = result switch
 {
@@ -101,29 +91,24 @@ return Error.Validation(outcome.Errors.Select(e => new FieldError(e.PropertyName
 
 ## Changing how errors are answered
 
-Per group. A nested group is asked first; return `null` to pass the error to its parent and then to the default.
+Per endpoint or group. A nested group is asked first; return `null` to pass the error to its parent and then to the default.
 
 ```csharp
-RouteGroupBuilder grants = api.MapGroup("/grants").WithResultMapping(o => o
+RouteGroupBuilder api = app.MapGroup("/api").WithErrorMapping(o => o.StatusCodes[ErrorKind.Invalid] = 422);
+
+RouteGroupBuilder grants = api.MapGroup("/grants").WithErrorMapping(o => o
     .OnError<Error>(GrantProblem.From)                                    // your own IResult
     .OnError<OrderError>(e => TypedResults.Conflict(e.Message)));         // your own error type
-
-api.WithResultMapping(o => o.StatusCodes[ErrorKind.Invalid] = 422);
 ```
 
 An endpoint that returns a custom error type without a handler fails when the routes are built, not on the first error.
 
-## Where the mapping does not reach
+## Good to know
 
-A handler that returns `IResult`, or an MVC action, converts by hand and still uses the mapping of its group:
-
-```csharp
-return error.ToHttpResult();
-return result.ToHttpResult();
-```
-
-Results are not serializable. An endpoint outside a mapped group therefore fails with a message that names the missing call,
-where it would otherwise answer 200 for an error.
+- A handler that returns `IResult` can return a result as it is, and an error through `error.ToHttpResult()`.
+- The package references the ASP.NET Core shared framework, as `Lukdrasil.Result` did. A container that runs your app needs the `aspnet`
+  image, not `runtime`, and Blazor WebAssembly cannot use the package.
+- A result inside another object does not serialize to JSON; serialize the value or the error.
 
 ## Migrating from Lukdrasil.Error, Lukdrasil.Result and Lukdrasil.Validation
 
@@ -139,7 +124,8 @@ where it would otherwise answer 200 for an error.
 | `new ErrorBuilder().WithCode(c).WithDescription(d).Build()` | `Error.Failure(c, d)`, with `$"..."` for arguments |
 | `ErrorSeverity` | `ErrorKind` |
 | `ValidationResult<T>`, `ExtendedError` | `Result<T>` with `Error.Validation(...)` |
-| `error.ToProblemDetails()`, `result.ToHttpResult()` | `WithResultMapping()` on the group |
+| `result.ToHttpResult()` | `result` |
+| `error.ToProblemDetails()` | `return error;`, or `error.ToHttpResult()` from a handler that returns `IResult` |
 
 Beware of `Result<Error>`: it used to mean "no value". Now it would be a result whose *value* is an error, so replace it.
 
@@ -149,5 +135,4 @@ The status of an error now comes from its kind. `ErrorSeverity.Warning` used to 
 
 - A failure that carried `State.NotFound` or another state. The script lists them; the error needs the matching `ErrorKind`.
 - `Result<T>?` is a `Nullable<T>` now, because results are structs. Read it through `.Value`, and write `(Result<T>?)null` in a conditional.
-- `Lukdrasil.Result` brought ASP.NET Core along. `Lukdrasil.Results` does not, so a library that relied on it needs its own `FrameworkReference`.
 - The text of `Error.ToString()` changed (`Kind` in place of `Severity`). Look for it in stored audit records and log queries.

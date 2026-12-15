@@ -1,19 +1,23 @@
 using System.Diagnostics.CodeAnalysis;
+using System.Reflection;
+using System.Runtime.CompilerServices;
 using System.Text.Json.Serialization;
+
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Http.Metadata;
 
 namespace Lukdrasil.Results;
 
 /// <summary>The outcome of an operation: a value or an <see cref="Results.Error"/>.</summary>
 /// <remarks>
 /// A value or an error converts implicitly, so a method can simply <c>return user;</c> or <c>return UserErrors.NotFound;</c>.
-/// On .NET 11 this is a C# union of <typeparamref name="T"/> and <see cref="Results.Error"/>. The default value is a failure.
+/// This is a C# union of <typeparamref name="T"/> and <see cref="Results.Error"/>. The default value is a failure.
 /// </remarks>
 /// <typeparam name="T">The type of the value.</typeparam>
-#if NET11_0_OR_GREATER
-[System.Runtime.CompilerServices.Union]
-#endif
+[Union]
 [JsonConverter(typeof(NotSerializableConverter))]
-public readonly record struct Result<T> : IOutcome, Result<T>.IUnionMembers
+public readonly record struct Result<T> : IResult, IEndpointMetadataProvider, Result<T>.IUnionMembers
 {
     private readonly bool _isSuccess;
     private readonly T? _value;
@@ -93,8 +97,11 @@ public readonly record struct Result<T> : IOutcome, Result<T>.IUnionMembers
     /// <inheritdoc/>
     public override string ToString() => _isSuccess ? $"Success({_value})" : $"Failure({ErrorOrDefault})";
 
-    TOut IOutcome.Accept<TOut>(IOutcomeVisitor<TOut> visitor) =>
-        _isSuccess ? visitor.Success(_value!) : visitor.Failure(ErrorOrDefault);
+    Task IResult.ExecuteAsync(HttpContext httpContext) =>
+        _isSuccess ? HttpAnswer.WriteValueAsync(_value!, httpContext) : HttpAnswer.WriteErrorAsync(ErrorOrDefault, httpContext);
+
+    static void IEndpointMetadataProvider.PopulateMetadata(MethodInfo method, EndpointBuilder builder) =>
+        HttpAnswer.Describe<T, Error>(method, builder);
 
     object? IUnionMembers.Value => _isSuccess ? _value : ErrorOrDefault;
 

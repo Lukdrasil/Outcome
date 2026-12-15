@@ -3,8 +3,8 @@ using System.Text.Json.Serialization;
 
 namespace Lukdrasil.Results;
 
-// A result is control flow, not a contract. An endpoint that returns one without the HTTP mapping would
-// otherwise answer every failure with 200, so serialization fails with the way out instead.
+// A result is control flow, not a contract. An endpoint that returns one never gets here; a result inside another object or
+// a message would, and its shape would mean nothing to the reader.
 internal sealed class NotSerializableConverter : JsonConverter<object>
 {
     public override bool CanConvert(Type typeToConvert) => true;
@@ -16,6 +16,5 @@ internal sealed class NotSerializableConverter : JsonConverter<object>
         throw Unsupported(value.GetType());
 
     private static NotSupportedException Unsupported(Type type) => new(
-        $"'{type}' is not serializable. In a minimal API endpoint, call WithResultMapping() from Lukdrasil.Results.AspNetCore "
-        + "on the endpoint or its group. Anywhere else, serialize the value or the error.");
+        $"'{type}' is not serializable. Return it from an endpoint as it is; anywhere else, serialize the value or the error.");
 }

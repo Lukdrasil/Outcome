@@ -1,3 +1,5 @@
+using Microsoft.AspNetCore.Http;
+
 namespace Lukdrasil.Results;
 
 /// <summary>An expected failure: a stable <paramref name="Code"/> for machines and a <paramref name="Description"/> for people.</summary>
@@ -9,6 +11,11 @@ public record Error(string Code, string Description, ErrorKind Kind = ErrorKind.
     // The error of default(Result): a result nobody assigned must never read as a success.
     internal static readonly Error Uninitialized =
         new("RESULT.UNINITIALIZED", "The result was never assigned (default value).");
+
+    /// <summary>
+    /// This error as a response, for a handler that returns <see cref="IResult"/>. A handler that returns a result does not need it.
+    /// </summary>
+    public IResult ToHttpResult() => Result.Failure(this);
 
     /// <summary>Creates an error of kind <see cref="ErrorKind.Failure"/>.</summary>
     public static Error Failure(string code, string description) => new(code, description);

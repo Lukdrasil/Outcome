@@ -1,4 +1,8 @@
+using System.Reflection;
+
+using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Http.Metadata;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.Extensions.DependencyInjection;
@@ -6,14 +10,28 @@ using Microsoft.Extensions.Logging;
 
 namespace Lukdrasil.Results;
 
-// Resolved when it executes, not when it is created: only then is the endpoint, and so its group's mapping, known.
-internal sealed partial class ErrorHttpResult(object error) : IResult
+// What a result does as an IResult. The error mapping is looked up when the response is written, because only then is the
+// endpoint, and so its group, known.
+internal static partial class HttpAnswer
 {
-    public Task ExecuteAsync(HttpContext httpContext)
+    private static readonly MethodInfo _populate =
+        typeof(HttpAnswer).GetMethod(nameof(Populate), BindingFlags.NonPublic | BindingFlags.Static)!;
+
+    public static Task WriteValueAsync<T>(T value, HttpContext httpContext)
     {
-        ArgumentNullException.ThrowIfNull(httpContext);
-        IReadOnlyList<ResultMappingOptions> mappings =
-            httpContext.GetEndpoint()?.Metadata.GetOrderedMetadata<ResultMappingOptions>() ?? [];
+        IResult answer = value switch
+        {
+            Unit => TypedResults.NoContent(),
+            IResult result => result,
+            _ => TypedResults.Ok(value),
+        };
+        return answer.ExecuteAsync(httpContext);
+    }
+
+    public static Task WriteErrorAsync(object error, HttpContext httpContext)
+    {
+        IReadOnlyList<ErrorMappingOptions> mappings =
+            httpContext.GetEndpoint()?.Metadata.GetOrderedMetadata<ErrorMappingOptions>() ?? [];
 
         for (int i = mappings.Count - 1; i >= 0; i--)
         {
@@ -25,13 +43,43 @@ internal sealed partial class ErrorHttpResult(object error) : IResult
 
         return error is Error known
             ? DefaultAnswer(known, mappings, httpContext).ExecuteAsync(httpContext)
-            : throw new InvalidOperationException(MissingHandler(error.GetType()));
+            : throw MissingHandler(error.GetType());
     }
 
-    internal static string MissingHandler(Type errorType) =>
-        $"No HTTP mapping for the error type '{errorType}'. Register one: WithResultMapping(o => o.OnError<{errorType.Name}>(...)).";
+    /// <summary>Describes the success response to OpenAPI, and rejects an error type that nothing can answer.</summary>
+    public static void Describe<T, TError>(MethodInfo method, EndpointBuilder endpoint)
+    {
+        if (typeof(T) == typeof(Unit))
+        {
+            endpoint.Metadata.Add(new ProducesResponseTypeMetadata(StatusCodes.Status204NoContent, typeof(void)));
+        }
+        else if (typeof(IEndpointMetadataProvider).IsAssignableFrom(typeof(T)) && !typeof(T).IsInterface)
+        {
+            _populate.MakeGenericMethod(typeof(T)).Invoke(null, [method, endpoint]);
+        }
+        else if (!typeof(IResult).IsAssignableFrom(typeof(T)))
+        {
+            endpoint.Metadata.Add(new ProducesResponseTypeMetadata(StatusCodes.Status200OK, typeof(T), ["application/json"]));
+        }
 
-    private static IResult DefaultAnswer(Error error, IReadOnlyList<ResultMappingOptions> mappings, HttpContext httpContext)
+        if (!typeof(Error).IsAssignableFrom(typeof(TError)))
+        {
+            // The groups add their metadata after this method. A filter factory runs once they have, still before any request.
+            endpoint.FilterFactories.Add((_, next) =>
+                endpoint.Metadata.OfType<ErrorMappingOptions>().Any(o => o.Handles(typeof(TError)))
+                    ? next
+                    : throw MissingHandler(typeof(TError)));
+        }
+    }
+
+    private static void Populate<T>(MethodInfo method, EndpointBuilder endpoint) where T : IEndpointMetadataProvider =>
+        T.PopulateMetadata(method, endpoint);
+
+    private static InvalidOperationException MissingHandler(Type errorType) => new(
+        $"No HTTP mapping for the error type '{errorType}'. Register one on the endpoint or its group: "
+        + $"WithErrorMapping(o => o.OnError<{errorType.Name}>(...)).");
+
+    private static IResult DefaultAnswer(Error error, IReadOnlyList<ErrorMappingOptions> mappings, HttpContext httpContext)
     {
         int status = StatusOf(error.Kind, mappings);
         bool isServerError = status >= StatusCodes.Status500InternalServerError;
@@ -65,7 +113,7 @@ internal sealed partial class ErrorHttpResult(object error) : IResult
         return problem;
     }
 
-    private static int StatusOf(ErrorKind kind, IReadOnlyList<ResultMappingOptions> mappings)
+    private static int StatusOf(ErrorKind kind, IReadOnlyList<ErrorMappingOptions> mappings)
     {
         for (int i = mappings.Count - 1; i >= 0; i--)
         {

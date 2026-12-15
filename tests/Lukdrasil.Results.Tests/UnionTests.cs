@@ -1,4 +1,3 @@
-#if NET11_0_OR_GREATER
 namespace Lukdrasil.Results.Tests;
 
 public class UnionTests
@@ -65,4 +64,3 @@ public class UnionTests
         Assert.Equal(2, Load().Value.Count);
     }
 }
-#endif

@@ -1,20 +1,24 @@
 using System.Diagnostics.CodeAnalysis;
+using System.Reflection;
+using System.Runtime.CompilerServices;
 using System.Text.Json.Serialization;
+
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Http.Metadata;
 
 namespace Lukdrasil.Results;
 
 /// <summary>The outcome of an operation with its own error type. Use <see cref="Result{T}"/> when the error is an <see cref="Error"/>.</summary>
 /// <remarks>
-/// On .NET 11 this is a C# union of <typeparamref name="T"/> and <typeparamref name="TError"/>. Use <see cref="Unit"/> as
+/// This is a C# union of <typeparamref name="T"/> and <typeparamref name="TError"/>. Use <see cref="Unit"/> as
 /// <typeparamref name="T"/> when there is no value. The default value is a failure without an error.
 /// </remarks>
 /// <typeparam name="T">The type of the value.</typeparam>
 /// <typeparam name="TError">The type of the error.</typeparam>
-#if NET11_0_OR_GREATER
-[System.Runtime.CompilerServices.Union]
-#endif
+[Union]
 [JsonConverter(typeof(NotSerializableConverter))]
-public readonly record struct Result<T, TError> : IOutcome, Result<T, TError>.IUnionMembers
+public readonly record struct Result<T, TError> : IResult, IEndpointMetadataProvider, Result<T, TError>.IUnionMembers
     where TError : notnull
 {
     private readonly State _state;
@@ -100,8 +104,11 @@ public readonly record struct Result<T, TError> : IOutcome, Result<T, TError>.IU
         _ => "Uninitialized",
     };
 
-    TOut IOutcome.Accept<TOut>(IOutcomeVisitor<TOut> visitor) =>
-        IsSuccess ? visitor.Success(_value!) : visitor.Failure(Error);
+    Task IResult.ExecuteAsync(HttpContext httpContext) =>
+        IsSuccess ? HttpAnswer.WriteValueAsync(_value!, httpContext) : HttpAnswer.WriteErrorAsync(Error, httpContext);
+
+    static void IEndpointMetadataProvider.PopulateMetadata(MethodInfo method, EndpointBuilder builder) =>
+        HttpAnswer.Describe<T, TError>(method, builder);
 
     object? IUnionMembers.Value => IsSuccess ? _value : _error;
 

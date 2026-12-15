@@ -5,7 +5,7 @@ using Microsoft.AspNetCore.Http;
 namespace Lukdrasil.Results;
 
 /// <summary>How the endpoints of one group answer errors. A nested group adds to, and overrides, its parent.</summary>
-public sealed class ResultMappingOptions
+public sealed class ErrorMappingOptions
 {
     private readonly List<(Type ErrorType, Func<object, HttpContext, IResult?> Handler)> _handlers = [];
 
@@ -16,7 +16,7 @@ public sealed class ResultMappingOptions
     /// Answers errors of type <typeparamref name="TError"/>, and types derived from it. Return <see langword="null"/> to leave the
     /// error to the next handler, then to the parent group and finally to the default problem response.
     /// </summary>
-    public ResultMappingOptions OnError<TError>(Func<TError, HttpContext, IResult?> handler) where TError : notnull
+    public ErrorMappingOptions OnError<TError>(Func<TError, HttpContext, IResult?> handler) where TError : notnull
     {
         ArgumentNullException.ThrowIfNull(handler);
         _handlers.Add((typeof(TError), (error, httpContext) => error is TError typed ? handler(typed, httpContext) : null));
@@ -24,7 +24,7 @@ public sealed class ResultMappingOptions
     }
 
     /// <inheritdoc cref="OnError{TError}(Func{TError, HttpContext, IResult})"/>
-    public ResultMappingOptions OnError<TError>(Func<TError, IResult?> handler) where TError : notnull
+    public ErrorMappingOptions OnError<TError>(Func<TError, IResult?> handler) where TError : notnull
     {
         ArgumentNullException.ThrowIfNull(handler);
         return OnError<TError>((error, _) => handler(error));

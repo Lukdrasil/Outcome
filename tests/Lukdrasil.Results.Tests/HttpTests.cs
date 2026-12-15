@@ -6,14 +6,15 @@ using System.Text.Json.Serialization;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.HttpResults;
+using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 
-namespace Lukdrasil.Results.AspNetCore.Tests;
+namespace Lukdrasil.Results.Tests;
 
-public sealed class MappingTests
+public sealed class HttpTests
 {
     public sealed record User(int Id, string Name);
 
@@ -47,6 +48,7 @@ public sealed class MappingTests
         builder.WebHost.UseTestServer();
         builder.Logging.ClearProviders().SetMinimumLevel(LogLevel.Debug).AddProvider(log);
         builder.Services.AddOpenApi();
+        builder.Services.AddControllers().AddApplicationPart(typeof(HttpTests).Assembly);
         await using WebApplication app = builder.Build();
         app.MapOpenApi();
         map(app);
@@ -56,8 +58,8 @@ public sealed class MappingTests
         return (response.StatusCode, await response.Content.ReadAsStringAsync(), log);
     }
 
-    private static Task<(HttpStatusCode Status, string Body, LogSink Log)> Get(Delegate handler, Action<ResultMappingOptions>? configure = null) =>
-        Send(app => app.MapGroup("").WithResultMapping(configure).MapGet("/x", handler));
+    private static Task<(HttpStatusCode Status, string Body, LogSink Log)> Get(Delegate handler, Action<ErrorMappingOptions>? configure = null) =>
+        Send(app => (configure is null ? app : (IEndpointRouteBuilder)app.MapGroup("").WithErrorMapping(configure)).MapGet("/x", handler));
 
     private static JsonElement Json(string body) => JsonSerializer.Deserialize<JsonElement>(body);
 
@@ -107,7 +109,7 @@ public sealed class MappingTests
             return id > 0 ? TypedResults.Created($"/users/{id}", new User(id, "Ada")) : _notFound;
         }
 
-        static void Map(WebApplication app) => app.MapGroup("").WithResultMapping().MapPost("/x/{id}", Create);
+        static void Map(WebApplication app) => app.MapPost("/x/{id}", Create);
 
         Assert.Equal(HttpStatusCode.Created, (await Send(Map, "/x/1", HttpMethod.Post)).Status);
         Assert.Equal(HttpStatusCode.NotFound, (await Send(Map, "/x/0", HttpMethod.Post)).Status);
@@ -200,8 +202,8 @@ public sealed class MappingTests
     {
         static void Map(WebApplication app)
         {
-            RouteGroupBuilder root = app.MapGroup("").WithResultMapping(o => o.OnError<Error>(e => TypedResults.Text($"root {e.Code}")));
-            RouteGroupBuilder module = root.MapGroup("").WithResultMapping(
+            RouteGroupBuilder root = app.MapGroup("").WithErrorMapping(o => o.OnError<Error>(e => TypedResults.Text($"root {e.Code}")));
+            RouteGroupBuilder module = root.MapGroup("").WithErrorMapping(
                 o => o.OnError<Error>(e => e.Code == "MINE" ? TypedResults.Text("module") : null));
             module.MapGet("/x/{code}", Result<User> (string code) => new Error(code, "d"));
         }
@@ -211,21 +213,30 @@ public sealed class MappingTests
     }
 
     [Fact]
-    public async Task A_mixed_handler_converts_by_hand_and_keeps_the_mapping_of_the_group()
+    public async Task A_handler_that_returns_IResult_can_return_either()
     {
         var answer = await Get(IResult () => _notFound.ToHttpResult(), o => o.StatusCodes[ErrorKind.NotFound] = 410);
         Assert.Equal(HttpStatusCode.Gone, answer.Status);
 
-        Assert.Equal("5", (await Send(app => app.MapGet("/x", IResult () => Result.Success(5).ToHttpResult()))).Body);
+        Assert.Equal("5", (await Send(app => app.MapGet("/x", IResult () => Result.Success(5)))).Body);
     }
 
-    // Without the mapping ASP.NET would answer 200 for a failure.
     [Fact]
-    public async Task A_forgotten_mapping_fails_loudly()
+    public async Task A_filter_sees_the_result_and_can_replace_it()
     {
-        var failure = await Assert.ThrowsAsync<NotSupportedException>(() => Send(app => app.MapGet("/x", Result<User> () => _notFound)));
+        var answer = await Send(app => app.MapGet("/x", Result<int> () => 1).AddEndpointFilter(async (context, next) =>
+            ((Result<int>)(await next(context))!).Map(value => value + 1)));
 
-        Assert.Contains("WithResultMapping", failure.Message, StringComparison.Ordinal);
+        Assert.Equal("2", answer.Body);
+    }
+
+    [Fact]
+    public async Task An_mvc_action_returns_a_result_too()
+    {
+        static void Map(WebApplication app) => app.MapControllers();
+
+        Assert.Equal("""{"id":1,"name":"Ada"}""", (await Send(Map, "/mvc/1")).Body);
+        Assert.Equal(HttpStatusCode.NotFound, (await Send(Map, "/mvc/0")).Status);
     }
 
     [Fact]
@@ -233,11 +244,10 @@ public sealed class MappingTests
     {
         var answer = await Send(app =>
         {
-            RouteGroupBuilder group = app.MapGroup("").WithResultMapping().MapGroup("").WithResultMapping();
+            RouteGroupBuilder group = app.MapGroup("");
             group.MapGet("/value", Task<Result<User>> () => Task.FromResult(Result.Success(new User(1, "Ada")))).ProducesProblem(404);
             group.MapGet("/void", Result () => Result.Success());
             group.MapGet("/created", Result<Created<User>> () => TypedResults.Created("/", new User(1, "Ada")));
-            group.MapGet("/explicit", Result<User> () => _notFound).Produces<User>(202);
         }, "/openapi/v1.json");
 
         JsonElement paths = Json(answer.Body).GetProperty("paths");
@@ -250,7 +260,13 @@ public sealed class MappingTests
         Assert.Equal(["204"], Codes("/void"));
         Assert.Equal(["201"], Codes("/created"));
         Assert.Equal("#/components/schemas/User", Schema("/created", "201"));
-        Assert.Equal(["202"], Codes("/explicit"));
         Assert.DoesNotContain("Result", answer.Body, StringComparison.Ordinal);
     }
+}
+
+public sealed class UsersController : ControllerBase
+{
+    [HttpGet("/mvc/{id}")]
+    public Result<HttpTests.User> Find(int id) =>
+        id > 0 ? new HttpTests.User(id, "Ada") : Error.NotFound("USER.NOT_FOUND", "No such user.");
 }

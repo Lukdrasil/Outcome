@@ -104,7 +104,7 @@ public class ResultTests
     [Fact]
     public void Serialization_fails_with_the_way_out()
     {
-        Assert.Contains("WithResultMapping", Assert.Throws<NotSupportedException>(() => JsonSerializer.Serialize(Parse("5"))).Message, StringComparison.Ordinal);
+        Assert.Contains("not serializable", Assert.Throws<NotSupportedException>(() => JsonSerializer.Serialize(Parse("5"))).Message, StringComparison.Ordinal);
         Assert.Throws<NotSupportedException>(() => JsonSerializer.Serialize(Result.Success()));
         Assert.Throws<NotSupportedException>(() => JsonSerializer.Serialize(Result<int, string>.Success(1)));
         Assert.Throws<NotSupportedException>(() => JsonSerializer.Deserialize<Result<int>>("{}"));
