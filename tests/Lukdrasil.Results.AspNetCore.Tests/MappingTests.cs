@@ -1,0 +1,256 @@
+using System.Net;
+using System.Net.Http.Json;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Http.HttpResults;
+using Microsoft.AspNetCore.Routing;
+using Microsoft.AspNetCore.TestHost;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+
+namespace Lukdrasil.Results.AspNetCore.Tests;
+
+public sealed class MappingTests
+{
+    public sealed record User(int Id, string Name);
+
+    public sealed record OrderError(int Number);
+
+    [JsonPolymorphic, JsonDerivedType(typeof(Circle), "circle")]
+    public abstract record Shape;
+
+    public sealed record Circle(int Radius) : Shape;
+
+    private static readonly Error _notFound = Error.NotFound("USER.NOT_FOUND", "No such user.");
+
+    private sealed class LogSink : ILoggerProvider, ILogger
+    {
+        public List<string> Lines { get; } = [];
+        public ILogger CreateLogger(string categoryName) => this;
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+        public bool IsEnabled(LogLevel logLevel) => true;
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
+        {
+            lock (Lines) { Lines.Add($"{logLevel}: {formatter(state, exception)}"); }
+        }
+
+        public void Dispose() { }
+    }
+
+    private static async Task<(HttpStatusCode Status, string Body, LogSink Log)> Send(Action<WebApplication> map, string url = "/x", HttpMethod? method = null)
+    {
+        LogSink log = new();
+        WebApplicationBuilder builder = WebApplication.CreateBuilder();
+        builder.WebHost.UseTestServer();
+        builder.Logging.ClearProviders().SetMinimumLevel(LogLevel.Debug).AddProvider(log);
+        builder.Services.AddOpenApi();
+        await using WebApplication app = builder.Build();
+        app.MapOpenApi();
+        map(app);
+        await app.StartAsync();
+        using HttpRequestMessage request = new(method ?? HttpMethod.Get, url);
+        using HttpResponseMessage response = await app.GetTestClient().SendAsync(request);
+        return (response.StatusCode, await response.Content.ReadAsStringAsync(), log);
+    }
+
+    private static Task<(HttpStatusCode Status, string Body, LogSink Log)> Get(Delegate handler, Action<ResultMappingOptions>? configure = null) =>
+        Send(app => app.MapGroup("").WithResultMapping(configure).MapGet("/x", handler));
+
+    private static JsonElement Json(string body) => JsonSerializer.Deserialize<JsonElement>(body);
+
+    // Bug 5: Success(value) answered 200 with an empty body.
+    [Fact]
+    public async Task A_value_is_200_with_the_value_as_body()
+    {
+        var answer = await Get(async Task<Result<User>> () => { await Task.Yield(); return new User(1, "Ada"); });
+
+        Assert.Equal(HttpStatusCode.OK, answer.Status);
+        Assert.Equal("""{"id":1,"name":"Ada"}""", answer.Body);
+    }
+
+    [Fact]
+    public async Task Every_return_shape_is_mapped()
+    {
+        Assert.Equal("1", (await Get(() => Result.Success(1))).Body);
+        Assert.Equal("2", (await Get(() => Task.FromResult(Result.Success(2)))).Body);
+        Assert.Equal("3", (await Get(() => ValueTask.FromResult(Result.Success(3)))).Body);
+        Assert.Equal("4", (await Get(() => Result<int, Error>.Success(4))).Body);
+        Assert.Equal("\"plain\"", (await Get(() => TypedResults.Ok("plain"))).Body);
+    }
+
+    [Fact]
+    public async Task The_declared_type_decides_the_json()
+    {
+        var answer = await Get(() => Result.Success<Shape>(new Circle(2)));
+
+        Assert.Equal("""{"$type":"circle","radius":2}""", answer.Body);
+    }
+
+    // There was no mapping for a result without a value.
+    [Fact]
+    public async Task No_value_is_204()
+    {
+        Assert.Equal(HttpStatusCode.NoContent, (await Get(() => Result.Success())).Status);
+        Assert.Equal(HttpStatusCode.NoContent, (await Get(() => Result<Unit, Error>.Success(default))).Status);
+        Assert.Equal(HttpStatusCode.NotFound, (await Get(Result () => _notFound)).Status);
+    }
+
+    [Fact]
+    public async Task A_typed_result_as_value_is_the_response()
+    {
+        static async Task<Result<Created<User>>> Create(int id)
+        {
+            await Task.Yield();
+            return id > 0 ? TypedResults.Created($"/users/{id}", new User(id, "Ada")) : _notFound;
+        }
+
+        static void Map(WebApplication app) => app.MapGroup("").WithResultMapping().MapPost("/x/{id}", Create);
+
+        Assert.Equal(HttpStatusCode.Created, (await Send(Map, "/x/1", HttpMethod.Post)).Status);
+        Assert.Equal(HttpStatusCode.NotFound, (await Send(Map, "/x/0", HttpMethod.Post)).Status);
+    }
+
+    // Bug 6: the code and the description of the error never reached the response.
+    [Fact]
+    public async Task A_client_error_carries_code_and_description()
+    {
+        var answer = await Get(Result<User> () => _notFound);
+
+        Assert.Equal(HttpStatusCode.NotFound, answer.Status);
+        Assert.Equal("USER.NOT_FOUND", Json(answer.Body).GetProperty("title").GetString());
+        Assert.Equal("No such user.", Json(answer.Body).GetProperty("detail").GetString());
+    }
+
+    [Fact]
+    public async Task A_server_error_is_logged_and_its_description_stays_inside()
+    {
+        var answer = await Get(Result<User> () => new Error("DB.DOWN", "db01.internal refused"));
+
+        Assert.Equal(HttpStatusCode.InternalServerError, answer.Status);
+        Assert.DoesNotContain("db01", answer.Body, StringComparison.Ordinal);
+        Assert.Contains("Error: Answered 500 for error DB.DOWN: db01.internal refused", answer.Log.Lines);
+    }
+
+    // Bug 4: State.Invalid threw NotSupportedException. Every kind needs an answer.
+    [Theory]
+    [InlineData(ErrorKind.Failure, 500)]
+    [InlineData(ErrorKind.Invalid, 400)]
+    [InlineData(ErrorKind.Unauthorized, 401)]
+    [InlineData(ErrorKind.Forbidden, 403)]
+    [InlineData(ErrorKind.NotFound, 404)]
+    [InlineData(ErrorKind.Conflict, 409)]
+    [InlineData(ErrorKind.Unprocessable, 422)]
+    [InlineData(ErrorKind.TooManyRequests, 429)]
+    [InlineData(ErrorKind.Upstream, 502)]
+    [InlineData(ErrorKind.Unavailable, 503)]
+    public async Task Every_kind_has_a_status(ErrorKind kind, int status)
+    {
+        var answer = await Get(Result<User> () => new Error("C", "d", kind));
+
+        Assert.Equal(status, (int)answer.Status);
+        Assert.Equal(status, Json(answer.Body).GetProperty("status").GetInt32());
+    }
+
+    // Bugs 8 and 9: validation crashed or answered status 0, and lost the name of the field.
+    [Fact]
+    public async Task A_validation_error_names_the_fields()
+    {
+        var answer = await Get(Result<User> () => Error.Validation(
+            [new("name", "Required.", "NAME.REQUIRED"), new("name", "Too short."), new("age", "Must be positive.")]));
+
+        Assert.Equal(HttpStatusCode.BadRequest, answer.Status);
+        JsonElement body = Json(answer.Body);
+        Assert.Equal(["Required.", "Too short."], body.GetProperty("errors").GetProperty("name").EnumerateArray().Select(e => e.GetString()));
+        Assert.Equal("Must be positive.", body.GetProperty("errors").GetProperty("age")[0].GetString());
+        Assert.Equal("NAME.REQUIRED", body.GetProperty("errorCodes").GetProperty("name")[0].GetString());
+    }
+
+    [Fact]
+    public async Task A_status_code_can_be_changed()
+    {
+        var answer = await Get(Result<User> () => Error.Validation("name", "Required."), o => o.StatusCodes[ErrorKind.Invalid] = 422);
+
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, answer.Status);
+    }
+
+    [Fact]
+    public async Task A_custom_error_type_uses_its_handler()
+    {
+        var answer = await Get(
+            Result<User, OrderError> () => new OrderError(7),
+            o => o.OnError<OrderError>(e => TypedResults.Conflict($"order {e.Number}")));
+
+        Assert.Equal(HttpStatusCode.Conflict, answer.Status);
+        Assert.Equal("\"order 7\"", answer.Body);
+    }
+
+    [Fact]
+    public async Task A_custom_error_type_without_a_handler_fails_before_the_endpoint_runs()
+    {
+        var failure = await Assert.ThrowsAsync<InvalidOperationException>(() => Get(Result<User, OrderError> () => new User(1, "Ada")));
+
+        Assert.Contains("OnError<OrderError>", failure.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_nested_group_overrides_its_parent_and_falls_back_to_it()
+    {
+        static void Map(WebApplication app)
+        {
+            RouteGroupBuilder root = app.MapGroup("").WithResultMapping(o => o.OnError<Error>(e => TypedResults.Text($"root {e.Code}")));
+            RouteGroupBuilder module = root.MapGroup("").WithResultMapping(
+                o => o.OnError<Error>(e => e.Code == "MINE" ? TypedResults.Text("module") : null));
+            module.MapGet("/x/{code}", Result<User> (string code) => new Error(code, "d"));
+        }
+
+        Assert.Equal("module", (await Send(Map, "/x/MINE")).Body);
+        Assert.Equal("root OTHER", (await Send(Map, "/x/OTHER")).Body);
+    }
+
+    [Fact]
+    public async Task A_mixed_handler_converts_by_hand_and_keeps_the_mapping_of_the_group()
+    {
+        var answer = await Get(IResult () => _notFound.ToHttpResult(), o => o.StatusCodes[ErrorKind.NotFound] = 410);
+        Assert.Equal(HttpStatusCode.Gone, answer.Status);
+
+        Assert.Equal("5", (await Send(app => app.MapGet("/x", IResult () => Result.Success(5).ToHttpResult()))).Body);
+    }
+
+    // Without the mapping ASP.NET would answer 200 for a failure.
+    [Fact]
+    public async Task A_forgotten_mapping_fails_loudly()
+    {
+        var failure = await Assert.ThrowsAsync<NotSupportedException>(() => Send(app => app.MapGet("/x", Result<User> () => _notFound)));
+
+        Assert.Contains("WithResultMapping", failure.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task OpenApi_describes_the_value_not_the_result()
+    {
+        var answer = await Send(app =>
+        {
+            RouteGroupBuilder group = app.MapGroup("").WithResultMapping().MapGroup("").WithResultMapping();
+            group.MapGet("/value", Task<Result<User>> () => Task.FromResult(Result.Success(new User(1, "Ada")))).ProducesProblem(404);
+            group.MapGet("/void", Result () => Result.Success());
+            group.MapGet("/created", Result<Created<User>> () => TypedResults.Created("/", new User(1, "Ada")));
+            group.MapGet("/explicit", Result<User> () => _notFound).Produces<User>(202);
+        }, "/openapi/v1.json");
+
+        JsonElement paths = Json(answer.Body).GetProperty("paths");
+        string[] Codes(string path) => [.. paths.GetProperty(path).GetProperty("get").GetProperty("responses").EnumerateObject().Select(p => p.Name)];
+        string Schema(string path, string code) => paths.GetProperty(path).GetProperty("get").GetProperty("responses").GetProperty(code)
+            .GetProperty("content").GetProperty("application/json").GetProperty("schema").GetProperty("$ref").GetString()!;
+
+        Assert.Equal(["200", "404"], Codes("/value"));
+        Assert.Equal("#/components/schemas/User", Schema("/value", "200"));
+        Assert.Equal(["204"], Codes("/void"));
+        Assert.Equal(["201"], Codes("/created"));
+        Assert.Equal("#/components/schemas/User", Schema("/created", "201"));
+        Assert.Equal(["202"], Codes("/explicit"));
+        Assert.DoesNotContain("Result", answer.Body, StringComparison.Ordinal);
+    }
+}

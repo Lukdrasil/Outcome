@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RootNamespace>Lukdrasil.Results</RootNamespace>
+    <Description>Lets ASP.NET Core minimal API endpoints return Lukdrasil.Results types directly: values, errors and OpenAPI responses are mapped automatically.</Description>
+    <PackageTags>result;error;minimal-api;problem-details;openapi;aspnetcore</PackageTags>
+  </PropertyGroup>
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <ProjectReference Include="..\Lukdrasil.Results\Lukdrasil.Results.csproj" />
+  </ItemGroup>
+</Project>

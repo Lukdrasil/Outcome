@@ -1,0 +1,132 @@
+using System.Diagnostics.CodeAnalysis;
+using System.Text.Json.Serialization;
+
+namespace Lukdrasil.Results;
+
+/// <summary>The outcome of an operation: a value or an <see cref="Results.Error"/>.</summary>
+/// <remarks>
+/// A value or an error converts implicitly, so a method can simply <c>return user;</c> or <c>return UserErrors.NotFound;</c>.
+/// On .NET 11 this is a C# union of <typeparamref name="T"/> and <see cref="Results.Error"/>. The default value is a failure.
+/// </remarks>
+/// <typeparam name="T">The type of the value.</typeparam>
+#if NET11_0_OR_GREATER
+[System.Runtime.CompilerServices.Union]
+#endif
+[JsonConverter(typeof(NotSerializableConverter))]
+public readonly record struct Result<T> : IOutcome, Result<T>.IUnionMembers
+{
+    private readonly bool _isSuccess;
+    private readonly T? _value;
+    private readonly Error? _error;
+
+    private Result(bool isSuccess, T? value, Error? error)
+    {
+        _isSuccess = isSuccess;
+        _value = value;
+        _error = error;
+    }
+
+    /// <summary>Whether the operation succeeded.</summary>
+    public bool IsSuccess => _isSuccess;
+
+    /// <summary>The value of a success.</summary>
+    /// <exception cref="InvalidOperationException">The result is a failure.</exception>
+    public T Value => _isSuccess ? _value! : throw ResultGuard.NoValue(ErrorOrDefault);
+
+    /// <summary>The error of a failure.</summary>
+    /// <exception cref="InvalidOperationException">The result is a success.</exception>
+    public Error Error => _isSuccess ? throw ResultGuard.NoError() : ErrorOrDefault;
+
+    private Error ErrorOrDefault => _error ?? Error.Uninitialized;
+
+    /// <summary>Creates a success.</summary>
+    public static Result<T> Success(T value) => new(true, value, null);
+
+    /// <summary>Creates a failure.</summary>
+    public static Result<T> Failure(Error error)
+    {
+        ArgumentNullException.ThrowIfNull(error);
+        return new(false, default, error);
+    }
+
+    /// <summary>Wraps a value in a success.</summary>
+    public static implicit operator Result<T>(T value) => Success(value);
+
+    /// <summary>Wraps an error in a failure.</summary>
+    public static implicit operator Result<T>(Error error) => Failure(error);
+
+    /// <summary>Converts the long form of the same result.</summary>
+    public static implicit operator Result<T>(Result<T, Error> result) =>
+        result.TryGetValue(out T? value, out Error? error) ? Success(value) : new(false, default, error);
+
+    /// <summary>Converts to the long form of the same result.</summary>
+    public static implicit operator Result<T, Error>(Result<T> result) =>
+        result._isSuccess ? Result<T, Error>.Success(result._value!) : Result<T, Error>.Failure(result.ErrorOrDefault);
+
+    /// <summary>Gets the value of a success or the error of a failure.</summary>
+    /// <example><code>if (!result.TryGetValue(out var user, out var error)) return error;</code></example>
+    public bool TryGetValue([MaybeNullWhen(false)] out T value, [NotNullWhen(false)] out Error? error)
+    {
+        value = _value;
+        error = _isSuccess ? null : ErrorOrDefault;
+        return _isSuccess;
+    }
+
+    /// <summary>Returns the result of the matching function.</summary>
+    public TOut Match<TOut>(Func<T, TOut> onSuccess, Func<Error, TOut> onFailure) =>
+        _isSuccess ? onSuccess(_value!) : onFailure(ErrorOrDefault);
+
+    /// <summary>Changes the value of a success; a failure is passed on.</summary>
+    public Result<TOut> Map<TOut>(Func<T, TOut> map) =>
+        _isSuccess ? Result<TOut>.Success(map(_value!)) : ErrorOrDefault;
+
+    /// <summary>Changes the error of a failure; a success is passed on.</summary>
+    public Result<T, TOut> MapError<TOut>(Func<Error, TOut> map) where TOut : notnull =>
+        _isSuccess ? Result<T, TOut>.Success(_value!) : Result<T, TOut>.Failure(map(ErrorOrDefault));
+
+    /// <summary>Runs the next operation with the value; a failure is passed on.</summary>
+    public Result<TOut> Bind<TOut>(Func<T, Result<TOut>> next) => _isSuccess ? next(_value!) : ErrorOrDefault;
+
+    /// <summary>Runs the next operation with the value; a failure is passed on.</summary>
+    public Result Bind(Func<T, Result> next) => _isSuccess ? next(_value!) : ErrorOrDefault;
+
+    /// <inheritdoc/>
+    public override string ToString() => _isSuccess ? $"Success({_value})" : $"Failure({ErrorOrDefault})";
+
+    TOut IOutcome.Accept<TOut>(IOutcomeVisitor<TOut> visitor) =>
+        _isSuccess ? visitor.Success(_value!) : visitor.Failure(ErrorOrDefault);
+
+    object? IUnionMembers.Value => _isSuccess ? _value : ErrorOrDefault;
+
+    bool IUnionMembers.TryGetValue(out T value)
+    {
+        value = _value!;
+        return _isSuccess && _value is not null;
+    }
+
+    bool IUnionMembers.TryGetValue(out Error value)
+    {
+        value = ErrorOrDefault;
+        return !_isSuccess;
+    }
+
+    /// <summary>The contract the C# compiler uses for union patterns and conversions. Not meant to be called.</summary>
+    [System.ComponentModel.EditorBrowsable(System.ComponentModel.EditorBrowsableState.Never)]
+    public interface IUnionMembers
+    {
+        /// <summary>Compiler contract.</summary>
+        static Result<T> Create(T value) => Success(value);
+
+        /// <summary>Compiler contract.</summary>
+        static Result<T> Create(Error value) => Failure(value);
+
+        /// <summary>Compiler contract.</summary>
+        object? Value { get; }
+
+        /// <summary>Compiler contract.</summary>
+        bool TryGetValue(out T value);
+
+        /// <summary>Compiler contract.</summary>
+        bool TryGetValue(out Error value);
+    }
+}

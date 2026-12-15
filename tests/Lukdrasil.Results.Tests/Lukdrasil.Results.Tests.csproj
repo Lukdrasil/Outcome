@@ -1,0 +1,5 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Lukdrasil.Results\Lukdrasil.Results.csproj" />
+  </ItemGroup>
+</Project>
