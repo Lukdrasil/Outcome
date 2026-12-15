@@ -29,11 +29,12 @@ app.MapGet("/users/{id}", (Guid id, UserService service, CancellationToken ct) =
 | `Result<User>` with a value | 200 with the user |
 | `Result` that succeeded | 204 |
 | `Result<Created<User>>`, or any other `TypedResults` type | that response |
+| a success whose value is `null` | 204 |
 | an `Error` | problem details with the status of its type |
 | `Error.Validation(...)` | the same, with `errors` per field |
 
-The success response in OpenAPI follows from the return type. Announce the errors with `.ProducesError<NotFoundError>()`;
-the status follows the error mapping.
+OpenAPI needs no call either: the success response follows from the return type, and every endpoint documents a problem as its `default`
+response. Where a client needs the exact status, add `.ProducesError<NotFoundError>()`.
 
 MVC actions can return results as well.
 
@@ -41,7 +42,6 @@ MVC actions can return results as well.
 
 - `Result`: success or `Error`
 - `Result<T>`: value or `Error`
-- `Result<T, TError>`: value or your own error type. `Result<Unit, TError>` has no value.
 
 Values and errors convert implicitly.
 
@@ -50,21 +50,35 @@ A result is a struct and its default value is a failure, so a forgotten assignme
 ## Reading a result
 
 ```csharp
-if (result is Error error) return error;
-Use(result.Value);
-
-// the same in one step
 if (!result.TryGetValue(out var user, out var error)) return error;
+Use(user);
 
 string text = result switch
 {
-    User user => user.Name,
+    User found => found.Name,
     NotFoundError => "nobody",
-    Error error => error.Description,
+    Error other => other.Description,
 };
 ```
 
-## Chaining
+`if (result is Error error) return error;` works too, and it is the way to read a `Result` without a value. The name `error` then belongs to
+the whole method, so a second check needs another name. With `TryGetValue` you reuse it: `out error`.
+
+## Several steps
+
+The first failure ends the query. A step can be synchronous or a task, with a value or without:
+
+```csharp
+public Task<Result<Order>> PlaceAsync(PlaceOrder request) =>
+    from customer in FindCustomerAsync(request.CustomerId)   // Task<Result<Customer>>
+    from _ in CheckQuota(customer, request.Quantity)         // Result
+    from order in SaveAsync(customer, request)               // Task<Result<Order>>
+    select order;
+```
+
+A query with a task in it is a task. The first `from` may be synchronous as well.
+
+The same with methods, which is shorter when each step needs only the previous one:
 
 ```csharp
 public Task<Result> CancelAsync(int id) => FindAsync(id)
@@ -109,17 +123,27 @@ Data for the client goes next to the code. Like the description, it stays out of
 return Error.RateLimited("ORDER.QUOTA", "Too many pieces.").With("limit", 10);
 ```
 
+The names of problem details members (`type`, `title`, `status`, `detail`, `instance`, `errors`, `errorCodes`) are taken; `With` throws for them.
+
 Validation:
 
 ```csharp
 return Error.Validation("email", "Not an e-mail address.");
 
-// several results at once; field errors are merged
+// Makes one value from 2 to 4 results. The client gets the field errors of all of them at once.
+Result<User> user = Result.Combine(Name.Create(name), Email.Create(email), (name, email) => new User(name, email));
+
+// The same for results without a value.
 Result valid = Result.Combine(CheckName(name), CheckEmail(email));
 
 // FluentValidation
 return Error.Validation(outcome.Errors.Select(e => new FieldError(e.PropertyName, e.ErrorMessage, e.ErrorCode)));
 ```
+
+`Combine` reports any other error before field errors, because then the fields do not matter.
+
+Attributes on a request type, checked by the `AddValidation()` of ASP.NET Core, answer before your handler runs. The error mapping below does
+not apply to that response.
 
 ### Your own errors
 
@@ -130,9 +154,29 @@ public sealed record QuotaExceeded(int Limit)
     : RateLimitError("ORDER.QUOTA_EXCEEDED", $"At most {Limit} pieces per order.");
 ```
 
+The error can also say what the client gets. All three are optional:
+
+```csharp
+// another status
+[ErrorStatus(StatusCodes.Status410Gone)]
+public sealed record Discontinued(string Replacement) : NotFoundError("PRODUCT.DISCONTINUED", "No longer sold.")
+{
+    // more data
+    protected override void WriteTo(ProblemDetails problem) => problem.Extensions["replacement"] = Replacement;
+}
+
+public sealed record OtherCustomersOrder(int Id) : ForbiddenError("ORDER.OTHER_CUSTOMER", $"Order {Id} belongs to somebody else.")
+{
+    // another error; this one stays in the log
+    protected override Error PublicError => OrderErrors.NotFound;
+}
+```
+
+A property of your error never reaches the client by itself.
+
 ## Changing how errors are answered
 
-The same options work on three levels. The closest one wins: endpoint, then its groups, then the application, then the default.
+For rules that concern more than one error, or an error of somebody else. The same options work for an endpoint, a group and the application:
 
 ```csharp
 // the whole application
@@ -140,58 +184,43 @@ builder.Services.Configure<ErrorMappingOptions>(o => o.MapStatus<InvalidError>(4
 
 // a group, or a single endpoint
 app.MapGroup("/orders").WithErrorMapping(o => o
-    .CustomizeProblem<QuotaExceeded>((error, problem) => problem.Extensions["limit"] = error.Limit)
-    .OnError<StockError>(error => TypedResults.Conflict(error.Product)));
+    .CustomizeProblem<ConflictError>((error, problem) => problem.Extensions["help"] = "https://example.com/conflicts")
+    .OnError<QuotaExceeded>(error => TypedResults.Text($"At most {error.Limit} pieces.", statusCode: 429)));
 ```
 
 | To | Use |
 | --- | --- |
 | answer an error with another status | `MapStatus<TError>` |
 | add data to the problem, or change its status or title | `CustomizeProblem<TError>` |
-| replace the whole response, or answer your own error type | `OnError<TError>`; return `null` to pass the error on |
+| replace the whole response | `OnError<TError>`; return `null` to pass the error on |
 
-On one level the most derived error type goes first, whatever the order of the calls. A status for a case also covers the errors derived
-from it: `MapStatus<ConflictError>(400)` answers 400 to a `LockedError` too. `OnError` takes over the response completely, so the library does
-not log those errors.
+The status comes from the first of these that has one:
 
-An endpoint that returns a custom error type without a handler fails when the routes are built, not on the first error.
+1. `MapStatus` for this very error type
+2. `[ErrorStatus]` on the error
+3. `MapStatus` for its kind: `MapStatus<ConflictError>(400)` answers 400 to a `LockedError` too
+4. the table above
 
-[samples/Shop](https://github.com/Lukdrasil/Outcome/tree/main/samples/Shop) is a small application that uses all of this, including a
-union as the error type.
+`CustomizeProblem` runs after `WriteTo`, so it has the last word about the problem. `OnError` replaces the whole response, and one for a kind
+also replaces it for the errors that define their own output. An error with a `PublicError` is hidden from mapping of its kind.
+
+Among mappings, the endpoint goes before its groups and the groups before the application. On one level the most derived error type goes first,
+and of two calls for one type the last.
+
+The library does not log an error that `OnError` answered.
+
+[samples/Shop](https://github.com/Lukdrasil/Outcome/tree/main/samples/Shop) is a small application that uses all of this.
 
 ## Good to know
 
 - A handler that returns `IResult` can return a result as it is, and an error through `error.ToHttpResult()`.
 - The package references the ASP.NET Core shared framework, as `Lukdrasil.Result` did. A container that runs your app needs the `aspnet`
   image, not `runtime`, and Blazor WebAssembly cannot use the package.
-- A union as `TError` needs a cast: `return (StockError)new SoldOut(3);`. C# does not apply two conversions in a row.
+- The `default` response in OpenAPI is listed as `application/json`. The real one is `application/problem+json`, as ASP.NET Core does not let a
+  library set it for that response only.
+- A failure that is not an error, such as a list of refused rows, does not fit a result. Use a union of your own: `union Import(Report, Refusals);`.
 - A result inside another object does not serialize to JSON; serialize the value or the error.
 
 ## Migrating from Lukdrasil.Error, Lukdrasil.Result and Lukdrasil.Validation
 
-| Before | Now |
-| --- | --- |
-| `using Lukdrasil.Error; using Lukdrasil.Result;` | `using Lukdrasil.Outcome;` |
-| `Result<T, Error>` | `Result<T>` (the long form still converts) |
-| `Result<Error>`, `Result<VoidResult, Error>` | `Result` |
-| `VoidResult` | `Unit` |
-| `Result<T, Error>.Success(value, State.Created)` | `return value;`, and `TypedResults.Created(...)` in the endpoint |
-| `Failure(error, State.NotFound)` | `Error.NotFound(code, description)` |
-| `result.State == State.NotFound` | `result is NotFoundError` |
-| `new ErrorBuilder().WithCode(c).WithDescription(d).Build()` | `Error.Failure(c, d)`, with `$"..."` for arguments |
-| `new Error(c, ErrorSeverity.Warning, d)` | `Error.Invalid(c, d)`; for `Error` severity `Error.Failure(c, d)` |
-| `new Error(code, error.Severity, text)` | `error with { Code = code, Description = text }` |
-| `ValidationResult<T>`, `ExtendedError` | `Result<T>` with `Error.Validation(...)` |
-| `result.ToHttpResult()` | `result` |
-| `error.ToProblemDetails()` | `return error;`, or `error.ToHttpResult()` from a handler that returns `IResult` |
-
-Beware of `Result<Error>`: it used to mean "no value". Now it would be a result whose *value* is an error, so replace it.
-
-The status of an error now comes from its type. `ErrorSeverity.Warning` used to answer 400, which is `Error.Invalid` now.
-
-[tools/migrate.py](https://github.com/Lukdrasil/Outcome/blob/main/tools/migrate.py) does the mechanical part of the table. What it leaves to you:
-
-- A failure that carried `State.NotFound` or another state. The script lists them; build the error with the matching
-  factory.
-- `Result<T>?` is a `Nullable<T>` now, because results are structs. Read it through `.Value`, and write `(Result<T>?)null` in a conditional.
-- The text of `Error.ToString()` changed (it starts with the type of the error and has no `Severity`). Look for it in stored audit records and log queries.
+See [MIGRATION.md](https://github.com/Lukdrasil/Outcome/blob/main/MIGRATION.md). A script does the mechanical part.

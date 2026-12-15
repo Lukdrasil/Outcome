@@ -1,12 +1,16 @@
 """Rewrites code from Lukdrasil.Error/Result to Lukdrasil.Outcome 3.
 
-Run it in the root of a clean checkout: python3 migrate.py
+Run it in the root of a clean checkout: python3 migrate.py [own error types]
+Example: python3 migrate.py OrderError
+The own error types are the ones you use as the second type argument of Result. Turn them into
+records that derive from a library error first, see MIGRATION.md.
 It does the mechanical part; the compiler shows the rest. It drops State from results, and
 lists every failure whose state decided the HTTP status: build those errors with
 Error.NotFound, Error.Conflict and the others.
 """
 import re,sys,glob,os,collections
 left=collections.Counter()
+OWN={'Error',*sys.argv[1:]}
 def close(s,i,o,c):
     d=0; q=None
     while i<len(s):
@@ -41,7 +45,7 @@ def args(t):
 KIND={'Warning':'Error.Invalid(','Info':'Error.Invalid('}
 FAILURE='Error.Failure('
 def generics(s):
-    # Result<X, Error> -> Result<X>
+    # Result<X, Error> -> Result<X>, Result<VoidResult, Error> -> Result
     i=0
     while True:
         m=re.compile(r'\bResult<').search(s,i)
@@ -56,8 +60,8 @@ def generics(s):
             k+=1
         if k>0:
             a=args(s[j+1:k])
-            if len(a)==2 and a[1]=='Error':
-                new='' if a[0]=='VoidResult' else '<'+a[0]+'>'
+            if len(a)==2 and a[1].split('.')[-1] in OWN:
+                new='' if a[0].split('.')[-1] in('VoidResult','Unit') else '<'+a[0]+'>'
                 s=s[:j]+new+s[k+1:]
                 i=m.start()+6; continue
             if a==['Error']: s=s[:j]+s[k+1:]
@@ -91,7 +95,7 @@ for root,ds,fs in os.walk('.'):
     for f in fs:
         if not f.endswith(('.cs','.csproj','.razor')): continue
         p=os.path.join(root,f); raw=open(p,'rb').read(); s=raw.decode('utf-8-sig'); o=s
-        if not re.search(r'Lukdrasil\.(Error|Result|Validation)\b|\b(Result<|ErrorBuilder|ErrorSeverity|VoidResult)',s): continue
+        if not re.search(r'Lukdrasil\.(Error|Result|Validation|Outcome)\b|\b(Result<|ErrorBuilder|ErrorSeverity|VoidResult)',s): continue
         nl='\r\n' if '\r\n' in s else '\n'; s=s.replace('\r\n','\n')
         if f.endswith('.csproj'):
             s=re.sub(r'.*<PackageReference Include="Lukdrasil\.Error" />\n','',s) if 'Include="Lukdrasil.Result"' in s else s.replace('Lukdrasil.Error','Lukdrasil.Outcome')
@@ -101,9 +105,11 @@ for root,ds,fs in os.walk('.'):
             s=builder(s); s=errors(s)
             s=re.sub(r'\bResult<T, Error>\.Success',r'Result<T, Error>.Success',s)
             s=generics(s)
+            s=re.sub(r'cref="Result\{(\w+), ?\w+\}',r'cref="Result{\1}',s)
+            s=re.sub(r'\bResult\.Success\(new (?:[\w.]+\.)?(?:VoidResult|Unit)\(\)\)','Result.Success()',s)
             for n,line in enumerate(s.split('\n'),1):
-                if re.search(r'\bState\.(NotFound|Invalid|CriticalError)\b',line): print(f'{p}:{n}: {line.strip()}')
-            s=re.sub(r',\s*(?:Lukdrasil\.Result\.)?State\.(Ok|OkWithContent|Created|Error|CriticalError|NotFound|Invalid|NoContent)\b(?=\s*\))','',s)
+                if re.search(r'\bState\.(Forbidden|Unauthorized|Invalid|NotFound|CriticalError|Unavailable)\b',line): print(f'{p}:{n}: {line.strip()}')
+            s=re.sub(r',\s*(?:Lukdrasil\.Result\.)?State\.(Ok|OkWithContent|Created|Error|Forbidden|Unauthorized|Invalid|NotFound|NoContent|CriticalError|Unavailable)\b(?=\s*\))','',s)
             s=re.sub(r'(?<=Success\()State\.(Ok|OkWithContent|Created|NoContent)\b(?=\))','',s)
             s=re.sub(r'\bLukdrasil\.(Result|Error)\.(?=[A-Z])','Lukdrasil.Outcome.',s)
             s=s.replace('using Lukdrasil.Error;\n','using Lukdrasil.Outcome;\n' if 'using Lukdrasil.Result;' not in s else '')
