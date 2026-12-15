@@ -106,7 +106,6 @@ for root,ds,fs in os.walk('.'):
             s=re.sub(r'\bResult<T, Error>\.Success',r'Result<T, Error>.Success',s)
             s=generics(s)
             s=re.sub(r'cref="Result\{(\w+), ?\w+\}',r'cref="Result{\1}',s)
-            s=re.sub(r'\bResult\.Success\(new (?:[\w.]+\.)?(?:VoidResult|Unit)\(\)\)','Result.Success()',s)
             for n,line in enumerate(s.split('\n'),1):
                 if re.search(r'\bState\.(Forbidden|Unauthorized|Invalid|NotFound|CriticalError|Unavailable)\b',line): print(f'{p}:{n}: {line.strip()}')
             s=re.sub(r',\s*(?:Lukdrasil\.Result\.)?State\.(Ok|OkWithContent|Created|Error|Forbidden|Unauthorized|Invalid|NotFound|NoContent|CriticalError|Unavailable)\b(?=\s*\))','',s)
@@ -115,5 +114,6 @@ for root,ds,fs in os.walk('.'):
             s=s.replace('using Lukdrasil.Error;\n','using Lukdrasil.Outcome;\n' if 'using Lukdrasil.Result;' not in s else '')
             s=s.replace('using Lukdrasil.Result;','using Lukdrasil.Outcome;')
             s=re.sub(r'\bVoidResult\b','Unit',s)
+            s=re.sub(r'\bResult\.Success\(new (?:[\w.]+\.)?(?:VoidResult|Unit)\(\)\)','Result.Success()',s)
         if s!=o.replace('\r\n','\n'): open(p,'wb').write((b'\xef\xbb\xbf' if raw.startswith(b'\xef\xbb\xbf') else b'')+s.replace('\n',nl).encode())
 if left: print('Error descriptions whose arguments need a manual rewrite:',left['builder-args'])
