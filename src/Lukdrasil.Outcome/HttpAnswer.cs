@@ -7,7 +7,6 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
-using Microsoft.Extensions.Options;
 
 namespace Lukdrasil.Outcome;
 
@@ -37,11 +36,9 @@ internal static partial class HttpAnswer
 
     public static Task WriteErrorAsync(Error error, HttpContext httpContext)
     {
-        List<ErrorMappingOptions> mappings =
-            Mappings(httpContext.RequestServices, httpContext.GetEndpoint()?.Metadata.GetOrderedMetadata<ErrorMappingOptions>() ?? []);
-
+        ErrorMapping mapping = ErrorMapping.Of(httpContext);
         List<Error> errors = WithPublicErrors(error);
-        IResult answer = Handle(errors, mappings, httpContext) ?? DefaultAnswer(errors, mappings, httpContext);
+        IResult answer = Handle(errors, mapping, httpContext) ?? DefaultAnswer(errors, mapping, httpContext);
         return answer.ExecuteAsync(httpContext);
     }
 
@@ -68,20 +65,13 @@ internal static partial class HttpAnswer
     /// <summary>Announces the status of an error to OpenAPI, after the mapping of the groups and the application is known.</summary>
     public static void DescribeError(Type errorType, EndpointBuilder endpoint)
     {
-        List<ErrorMappingOptions> mappings = Mappings(endpoint.ApplicationServices, endpoint.Metadata.OfType<ErrorMappingOptions>());
-        int status = StatusOf(errorType, mappings);
+        int status = ErrorMapping.Of(endpoint).StatusOf(errorType);
         // Two errors can share a status.
         if (!endpoint.Metadata.OfType<IProducesResponseTypeMetadata>().Any(m => m.StatusCode == status))
         {
             endpoint.Metadata.Add(new ProducesResponseTypeMetadata(status, typeof(ProblemDetails), ["application/problem+json"]));
         }
     }
-
-    // From the application to the endpoint: the last one is the closest.
-    private static List<ErrorMappingOptions> Mappings(IServiceProvider services, IEnumerable<ErrorMappingOptions> endpointMappings) =>
-        services.GetService<IOptions<ErrorMappingOptions>>() is { } application
-            ? [application.Value, .. endpointMappings]
-            : [.. endpointMappings];
 
     private static void Populate<T>(MethodInfo method, EndpointBuilder endpoint) where T : IEndpointMetadataProvider =>
         T.PopulateMetadata(method, endpoint);
@@ -100,18 +90,18 @@ internal static partial class HttpAnswer
         return errors;
     }
 
-    private static IResult? Handle(List<Error> errors, List<ErrorMappingOptions> mappings, HttpContext httpContext)
+    private static IResult? Handle(List<Error> errors, ErrorMapping mapping, HttpContext httpContext)
     {
         // A handler for a whole kind must not see what an error hides; only one for that very type knows about it.
         foreach (Error error in errors)
         {
-            if (Handle(error, exactType: true, mappings, httpContext) is { } exact)
+            if (mapping.Handle(error, exactType: true, httpContext) is { } exact)
             {
                 return Answered(error, exact);
             }
         }
 
-        return Handle(errors[^1], exactType: false, mappings, httpContext) is { } general ? Answered(errors[^1], general) : null;
+        return mapping.Handle(errors[^1], exactType: false, httpContext) is { } general ? Answered(errors[^1], general) : null;
 
         IResult Answered(Error handled, IResult answer)
         {
@@ -125,29 +115,16 @@ internal static partial class HttpAnswer
         }
     }
 
-    private static IResult? Handle(Error error, bool exactType, List<ErrorMappingOptions> mappings, HttpContext httpContext)
-    {
-        for (int i = mappings.Count - 1; i >= 0; i--)
-        {
-            if (mappings[i].TryHandle(error, exactType, httpContext, out IResult? answer))
-            {
-                return answer;
-            }
-        }
-
-        return null;
-    }
-
-    private static IResult DefaultAnswer(List<Error> errors, List<ErrorMappingOptions> mappings, HttpContext httpContext)
+    private static IResult DefaultAnswer(List<Error> errors, ErrorMapping mapping, HttpContext httpContext)
     {
         Error original = errors[0];
-        int status = errors.Select(e => MappedStatusOf(e.GetType(), e.GetType(), mappings)).FirstOrDefault(s => s is not null)
-            ?? StatusOf(errors[^1].GetType(), mappings);
-        ProblemDetails problem = Problem(errors, status, mappings);
+        int status = errors.Select(e => mapping.StatusOfVery(e.GetType())).FirstOrDefault(s => s is not null)
+            ?? mapping.StatusOf(errors[^1].GetType());
+        ProblemDetails problem = Problem(errors, status, mapping);
         if (!IsServerError(status) && problem.Status is { } changed && IsServerError(changed))
         {
             // The change made it our own failure. Start again, so that nothing written for a client error stays in.
-            problem = Problem(errors, changed, mappings);
+            problem = Problem(errors, changed, mapping);
         }
 
         status = problem.Status ?? status;
@@ -157,7 +134,7 @@ internal static partial class HttpAnswer
         return TypedResults.Problem(problem);
     }
 
-    private static ProblemDetails Problem(List<Error> errors, int status, List<ErrorMappingOptions> mappings)
+    private static ProblemDetails Problem(List<Error> errors, int status, ErrorMapping mapping)
     {
         Error error = errors[^1];
         // What we say about our own failure may name hosts, paths or tables. It belongs to the log.
@@ -176,10 +153,10 @@ internal static partial class HttpAnswer
             error.WriteTo(problem);
         }
 
-        mappings.ForEach(m => m.Customize(error, exactTypeOnly: false, problem));
+        mapping.Customize(error, exactTypeOnly: false, problem);
         foreach (Error hidden in errors.SkipLast(1).Reverse())
         {
-            mappings.ForEach(m => m.Customize(hidden, exactTypeOnly: true, problem));
+            mapping.Customize(hidden, exactTypeOnly: true, problem);
         }
 
         return problem;
@@ -203,35 +180,6 @@ internal static partial class HttpAnswer
         }
 
         return problem;
-    }
-
-    private static int StatusOf(Type errorType, List<ErrorMappingOptions> mappings)
-    {
-        // The closest type that states its status. A mapping of the types up to it is stronger, a mapping of its kind is weaker.
-        Type statedOn = errorType;
-        ErrorStatusAttribute? stated;
-        while ((stated = statedOn.GetCustomAttribute<ErrorStatusAttribute>(inherit: false)) is null && statedOn != typeof(Error))
-        {
-            statedOn = statedOn.BaseType!;
-        }
-
-        return MappedStatusOf(errorType, errorType, mappings)
-            ?? MappedStatusOf(errorType, statedOn, mappings)
-            ?? stated?.StatusCode
-            ?? ErrorMappingOptions.Default.StatusOf(errorType, typeof(Error))!.Value;
-    }
-
-    private static int? MappedStatusOf(Type errorType, Type last, List<ErrorMappingOptions> mappings)
-    {
-        for (int i = mappings.Count - 1; i >= 0; i--)
-        {
-            if (mappings[i].StatusOf(errorType, last) is { } status)
-            {
-                return status;
-            }
-        }
-
-        return null;
     }
 
     private static ILogger Logger(HttpContext httpContext) =>

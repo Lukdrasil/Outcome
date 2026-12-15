@@ -1,5 +1,3 @@
-using System.Diagnostics.CodeAnalysis;
-
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 
@@ -105,18 +103,8 @@ public sealed class ErrorMappingOptions
     }
 
     // Asks either the handlers for this very type, or those for its kind.
-    internal bool TryHandle(Error error, bool exactType, HttpContext httpContext, [NotNullWhen(true)] out IResult? answer)
-    {
-        foreach ((Type errorType, Func<Error, HttpContext, IResult?> handler) in _handlers)
-        {
-            if ((errorType == error.GetType()) == exactType && handler(error, httpContext) is { } result)
-            {
-                answer = result;
-                return true;
-            }
-        }
-
-        answer = null;
-        return false;
-    }
+    internal IResult? Handle(Error error, bool exactType, HttpContext httpContext) => _handlers
+        .Where(h => (h.ErrorType == error.GetType()) == exactType)
+        .Select(h => h.Handler(error, httpContext))
+        .FirstOrDefault(answer => answer is not null);
 }

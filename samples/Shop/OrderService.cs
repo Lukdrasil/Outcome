@@ -10,6 +10,8 @@ public sealed class OrderService
     private const int Quota = 10;
     private const int SomebodyElsesId = 3;
 
+    private int _lastId = 3;
+
     private readonly ConcurrentDictionary<int, Order> _orders = new()
     {
         [1] = new(1, "lamp", 2),
@@ -27,11 +29,11 @@ public sealed class OrderService
 
     // Steps that can fail, one after another. The first failure ends the method.
     public Task<Result<Order>> PlaceAsync(PlaceOrder request) =>
-        from order in Result.Combine(CheckProduct(request.Product), CheckQuantity(request.Quantity), (product, quantity) => new Order(0, product, quantity))
-        from _ in CheckQuota(order)
-        from __ in CheckStock(order.Product)
-        from saved in SaveAsync(order)
-        select saved;
+        from valid in Result.Combine(CheckProduct(request.Product), CheckQuantity(request.Quantity), (product, quantity) => new PlaceOrder(product, quantity))
+        from _ in CheckQuota(valid.Quantity)
+        from __ in CheckStock(valid.Product)
+        from order in SaveAsync(valid)
+        select order;
 
     public Task<Result> CancelAsync(int id) => FindAsync(id)
         .EnsureAsync(order => !order.IsShipped, OrderErrors.Shipped)
@@ -39,12 +41,12 @@ public sealed class OrderService
 
     public Result<int> CheckStock(string product) => product == "desk" ? new Discontinued("lamp") : 12;
 
-    private static Result CheckQuota(Order order) => order.Quantity > Quota ? new QuotaExceeded(Quota) : Result.Success();
+    private static Result CheckQuota(int quantity) => quantity > Quota ? new QuotaExceeded(Quota) : Result.Success();
 
-    private async Task<Result<Order>> SaveAsync(Order order)
+    private async Task<Result<Order>> SaveAsync(PlaceOrder request)
     {
         await Task.Yield();
-        order = order with { Id = _orders.Count + 1 };
+        Order order = new(Interlocked.Increment(ref _lastId), request.Product, request.Quantity);
         _orders[order.Id] = order;
         return order;
     }
