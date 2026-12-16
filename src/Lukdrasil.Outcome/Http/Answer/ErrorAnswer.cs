@@ -13,17 +13,18 @@ internal closed record ErrorAnswer
         ErrorMapping mapping = ErrorMapping.Of(httpContext);
         // What the client does not learn from the response must be in the log of a production application. Our own failure is an error
         // there, whatever answered it.
-        int originalStatus = mapping.StatusOf(error.GetType());
+        (ErrorMapping.Ordered Original, ErrorMapping.Ordered Public) rules = mapping.RulesOf(answered);
+        int originalStatus = rules.Original.Status;
         LogLevel? untold = ProblemResponse.IsSecret(originalStatus) ? LogLevel.Error
             : answered.IsHidden ? LogLevel.Information
             : null;
-        if (mapping.HasHandlers(answered) && mayAskHandlers(httpContext) && mapping.Handle(answered, httpContext) is { } response)
+        if (mapping.HasHandlers(answered, rules) && mayAskHandlers(httpContext) && mapping.Handle(answered, rules, httpContext) is { } response)
         {
             return new Handled(response, untold, mapping.Services(httpContext.RequestServices));
         }
 
-        int status = answered.IsHidden ? mapping.StatusOf(answered) : originalStatus;
-        ProblemDetails body = ProblemResponse.Create(answered, status, mapping);
+        int status = answered.IsHidden ? mapping.StatusOf(answered, rules) : originalStatus;
+        ProblemDetails body = ProblemResponse.Create(answered, status, mapping, rules);
         return new Problem(
             status, body, ProblemResponse.IsSecret(status) ? LogLevel.Error : untold ?? LogLevel.Debug, mapping.Services(httpContext.RequestServices));
     }
