@@ -11,6 +11,7 @@ public class HttpBenchmarks
 {
     private readonly IResult _value = Result.Success(new User(1, "Ada"));
     private readonly IResult _notFound = (Result<User>)Error.NotFound("USER.NOT_FOUND", "No such user.");
+    private readonly IResult _userNotFound = (Result<User>)new UserNotFound(1);
     private readonly IResult _validation = (Result<User>)Error.Validation(
         [new("name", "Required.", "NAME.REQUIRED"), new("name", "Too short."), new("age", "Must be positive.")]);
     private readonly IResult _hidden = (Result<User>)new OtherTenant("acme");
@@ -42,6 +43,9 @@ public class HttpBenchmarks
     public Task NotFound() => _notFound.ExecuteAsync(_plain);
 
     [Benchmark]
+    public Task DerivedNotFound() => _userNotFound.ExecuteAsync(_plain);
+
+    [Benchmark]
     public Task NotFoundInGroups() => _notFound.ExecuteAsync(_inGroups);
 
     [Benchmark]
@@ -65,6 +69,8 @@ public class HttpBenchmarks
     }
 
     public sealed record User(int Id, string Name);
+
+    public sealed record UserNotFound(int Id) : NotFoundError("USER.NOT_FOUND", $"No user {Id}.");
 
     public sealed record OtherTenant(string Tenant) : ForbiddenError("ORDER.OTHER_TENANT", $"Belongs to {Tenant}.")
     {

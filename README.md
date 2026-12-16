@@ -33,8 +33,8 @@ app.MapGet("/users/{id}", (Guid id, UserService service, CancellationToken ct) =
 | an `Error` | problem details with the status of its type |
 | `Error.Validation(...)` | the same, with `errors` per field |
 
-OpenAPI needs no call either: the success response follows from the return type, and every minimal API endpoint documents a problem as its
-`default` response. Where a client needs the exact status, add `.ProducesError<NotFoundError>()`.
+OpenAPI needs no call either: the success response follows from the return type, and every minimal API endpoint that returns a result or an
+error documents a problem as its `default` response. Where a client needs the exact status, add `.ProducesError<NotFoundError>()`.
 
 MVC actions can return results as well. There OpenAPI does not read the `default` response from a return type, so add it once for all of them:
 
@@ -127,7 +127,7 @@ Data for the client goes next to the code. Like the description, it stays out of
 return Error.RateLimited("ORDER.QUOTA", "Too many pieces.").With("limit", 10);
 ```
 
-The names of problem details members (`type`, `title`, `status`, `detail`, `instance`, `errors`, `errorCodes`) are taken; `With` throws for them.
+The names of problem details members (`type`, `title`, `status`, `detail`, `instance`, `errors`, `errorCodes`) are taken; `With` throws for them, and so does the response when `WriteTo` or `CustomizeProblem` adds data under one of them.
 
 Validation:
 
@@ -207,7 +207,7 @@ The status comes from the first of these that has one:
 3. `MapStatus` for its kind: `MapStatus<ConflictError>(400)` answers 400 to a `LockedError` too
 4. the table above
 
-Nothing else changes it, so OpenAPI and the response agree. `CustomizeProblem` and `WriteTo` throw when they set `problem.Status`. Where the
+Nothing else changes it, so OpenAPI and the response agree as long as `ProducesError` names the right type (see below). `CustomizeProblem` and `WriteTo` throw when they set `problem.Status`. Where the
 status depends on the data, answer with another error:
 
 ```csharp
@@ -216,12 +216,13 @@ status depends on the data, answer with another error:
 
 That error gets its problem response, and no handler is asked about it.
 
-Of several rules, one for the very type of the error wins on any level. Among the others, the endpoint goes before its groups and the groups
+Of several of your rules, one for the very type of the error wins on any level. Among the others, the endpoint goes before its groups and the groups
 before the application. On one level the most derived type goes first, and of two calls for one type the last. `CustomizeProblem` applies all
 of them, the strongest one last, and after `WriteTo`.
 
 An `OnError` for a kind also answers the errors that define their own output. An error with a `PublicError` is hidden from rules for its kind;
-only one for its very type applies. `ProducesError` does not know the public error, so announce that one.
+only one for its very type applies. A public error may have a `PublicError` of its own; a chain of more than 16 throws. `ProducesError` does
+not know the public error, so announce that one, or the original when it has a `MapStatus` of its own.
 
 The library does not log an error that an `OnError` handler answered. It always logs one with a `PublicError`.
 

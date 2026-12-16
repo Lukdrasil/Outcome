@@ -30,9 +30,9 @@ internal static partial class HttpAnswer
         switch (ErrorAnswer.Decide(error, httpContext, askHandlers: !httpContext.Items.ContainsKey(_answeredByHandler)))
         {
             case ErrorAnswer.Handled handled:
-                if (handled.IsHidden)
+                if (handled.LogLevel is { } level)
                 {
-                    LogHidden(Logger(httpContext), error.Code, error);
+                    LogHidden(Logger(httpContext), level, error.Code, error);
                 }
 
                 httpContext.Items[_answeredByHandler] = null;
@@ -59,6 +59,6 @@ internal static partial class HttpAnswer
     [LoggerMessage(Message = "Answered {StatusCode} for error {ErrorCode}: {Error}")]
     private static partial void LogAnswer(ILogger logger, LogLevel level, int statusCode, string errorCode, Error error);
 
-    [LoggerMessage(LogLevel.Information, "A handler answered the public error of {ErrorCode}: {Error}")]
-    private static partial void LogHidden(ILogger logger, string errorCode, Error error);
+    [LoggerMessage(Message = "A handler answered the public error of {ErrorCode}: {Error}")]
+    private static partial void LogHidden(ILogger logger, LogLevel level, string errorCode, Error error);
 }

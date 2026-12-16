@@ -22,10 +22,15 @@ internal static class TestApp
         public bool IsEnabled(LogLevel logLevel) => true;
         public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
         {
-            lock (Lines) { Lines.Add($"{logLevel}: {formatter(state, exception)}"); }
+            lock (Lines)
+            {
+                Lines.Add($"{logLevel}: {formatter(state, exception)}");
+            }
         }
 
-        public void Dispose() { }
+        public void Dispose()
+        {
+        }
     }
 
     public static async Task<(HttpStatusCode Status, string Body, LogSink Log)> Send(

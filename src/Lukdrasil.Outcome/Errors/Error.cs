@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Text;
@@ -158,7 +159,7 @@ public closed record Error(string Code, string Description) : IResult, IEndpoint
     object? IUnionMembers.Value => this;
 
     /// <summary>The contract the C# compiler uses for union patterns. Not meant to be called.</summary>
-    [System.ComponentModel.EditorBrowsable(System.ComponentModel.EditorBrowsableState.Never)]
+    [EditorBrowsable(EditorBrowsableState.Never)]
     public interface IUnionMembers
     {
         /// <summary>Compiler contract.</summary>

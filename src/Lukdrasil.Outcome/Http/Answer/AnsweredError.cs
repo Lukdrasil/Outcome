@@ -19,8 +19,7 @@ internal sealed class AnsweredError
             Public = next;
         }
 
-        // Of two errors of one type only the later one is public enough for a mapping of that type.
-        OriginalFirst = errors is null ? [original] : [.. Enumerable.Reverse(errors).DistinctBy(e => e.GetType()).Reverse()];
+        OriginalFirst = errors is null ? [original] : EachTypeOnce(errors);
     }
 
     public Error Original { get; }
@@ -30,5 +29,23 @@ internal sealed class AnsweredError
     public bool IsHidden => !ReferenceEquals(Original, Public);
 
     /// <summary>The original, its public error, the public error of that one and so on, each type once.</summary>
-    public IReadOnlyList<Error> OriginalFirst { get; }
+    public Error[] OriginalFirst { get; }
+
+    // Of two errors of one type only the later one is public enough for a mapping of that type.
+    private static Error[] EachTypeOnce(List<Error> errors)
+    {
+        for (int i = errors.Count - 2; i >= 0; i--)
+        {
+            for (int later = i + 1; later < errors.Count; later++)
+            {
+                if (errors[later].GetType() == errors[i].GetType())
+                {
+                    errors.RemoveAt(i);
+                    break;
+                }
+            }
+        }
+
+        return [.. errors];
+    }
 }

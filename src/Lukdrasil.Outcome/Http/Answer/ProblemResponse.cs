@@ -21,11 +21,11 @@ internal static class ProblemResponse
     /// <summary>What we say about our own failure may name hosts, paths or tables. It belongs to the log.</summary>
     public static bool IsSecret(int status) => status >= StatusCodes.Status500InternalServerError;
 
-    public static ProblemDetails Create(AnsweredError answered, int status, Action<ProblemDetails> customize)
+    public static ProblemDetails Create(AnsweredError answered, int status, ErrorMapping mapping)
     {
         Error error = answered.Public;
-        ProblemDetails problem = !IsSecret(status) && error is InvalidError { Fields.Count: > 0 } invalid ? WithFields(invalid) : new ProblemDetails();
-        string[] ownNames = [.. problem.Extensions.Keys];
+        Dictionary<string, string[]>? codes = null;
+        ProblemDetails problem = !IsSecret(status) && error is InvalidError { Fields.Count: > 0 } invalid ? WithFields(invalid, out codes) : new ProblemDetails();
         problem.Status = status;
         problem.Title = string.IsNullOrWhiteSpace(error.Code) ? ReasonPhrases.GetReasonPhrase(status) : error.Code;
         if (!IsSecret(status))
@@ -39,13 +39,20 @@ internal static class ProblemResponse
             error.WriteTo(problem);
         }
 
-        customize(problem);
-        Check(problem, status, ownNames, answered.Original);
+        mapping.Customize(answered, problem);
+        Check(problem, status, answered.Original);
+
+        // After the check, which takes every member in the data for a mistake.
+        if (codes is { Count: > 0 })
+        {
+            problem.Extensions[ErrorCodes] = codes;
+        }
+
         return problem;
     }
 
     // Found by the first test or request that gets this error. Let through, OpenAPI and the log would say something else than the response.
-    private static void Check(ProblemDetails problem, int status, string[] ownNames, Error error)
+    private static void Check(ProblemDetails problem, int status, Error error)
     {
         if (problem.Status != status)
         {
@@ -53,27 +60,31 @@ internal static class ProblemResponse
                 + "Set it with MapStatus or [ErrorStatus], or answer with another error from OnError.");
         }
 
-        if (problem.Extensions.Keys.Except(ownNames).FirstOrDefault(IsMember) is { } name)
+        foreach (string name in problem.Extensions.Keys)
         {
-            throw new InvalidOperationException($"The problem of {error.Code} has data named '{name}', which is a member of the response. Use another name.");
+            if (IsMember(name))
+            {
+                throw new InvalidOperationException($"The problem of {error.Code} has data named '{name}', which is a member of the response. Use another name.");
+            }
         }
     }
 
-    private static HttpValidationProblemDetails WithFields(InvalidError error)
+    private static HttpValidationProblemDetails WithFields(InvalidError error, out Dictionary<string, string[]> codes)
     {
-        HttpValidationProblemDetails problem = new(error.Fields
-            .GroupBy(f => f.Field, StringComparer.Ordinal)
-            .ToDictionary(g => g.Key, g => g.Select(f => f.Message).ToArray(), StringComparer.Ordinal));
-
-        Dictionary<string, string[]> codes = error.Fields
-            .Where(f => f.Code is not null)
-            .GroupBy(f => f.Field, StringComparer.Ordinal)
-            .ToDictionary(g => g.Key, g => g.Select(f => f.Code!).ToArray(), StringComparer.Ordinal);
-        if (codes.Count > 0)
+        HttpValidationProblemDetails problem = new();
+        codes = new(StringComparer.Ordinal);
+        foreach (FieldError field in error.Fields)
         {
-            problem.Extensions[ErrorCodes] = codes;
+            problem.Errors[field.Field] = Append(problem.Errors, field.Field, field.Message);
+            if (field.Code is not null)
+            {
+                codes[field.Field] = Append(codes, field.Field, field.Code);
+            }
         }
 
         return problem;
     }
+
+    private static string[] Append(IDictionary<string, string[]> byField, string field, string item) =>
+        byField.TryGetValue(field, out string[]? items) ? [.. items, item] : [item];
 }

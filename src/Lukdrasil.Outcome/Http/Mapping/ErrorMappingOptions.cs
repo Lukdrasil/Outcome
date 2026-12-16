@@ -16,19 +16,6 @@ public sealed class ErrorMappingOptions
 
     internal List<Rule<Action<Error, ProblemDetails>>> ProblemChanges { get; } = [];
 
-    internal static ErrorMappingOptions Default { get; } = new ErrorMappingOptions()
-        .MapStatus<InvalidError>(StatusCodes.Status400BadRequest)
-        .MapStatus<UnprocessableError>(StatusCodes.Status422UnprocessableEntity)
-        .MapStatus<UnauthorizedError>(StatusCodes.Status401Unauthorized)
-        .MapStatus<ForbiddenError>(StatusCodes.Status403Forbidden)
-        .MapStatus<NotFoundError>(StatusCodes.Status404NotFound)
-        .MapStatus<ConflictError>(StatusCodes.Status409Conflict)
-        .MapStatus<LockedError>(StatusCodes.Status423Locked)
-        .MapStatus<RateLimitError>(StatusCodes.Status429TooManyRequests)
-        .MapStatus<UnavailableError>(StatusCodes.Status503ServiceUnavailable)
-        .MapStatus<UpstreamError>(StatusCodes.Status502BadGateway)
-        .MapStatus<Error>(StatusCodes.Status500InternalServerError);
-
     /// <summary>
     /// Answers errors of type <typeparamref name="TError"/>, and types derived from it, with this status code.
     /// On one level the most derived type wins.
@@ -71,6 +58,3 @@ public sealed class ErrorMappingOptions
         return OnError<TError>((error, _) => handler(error));
     }
 }
-
-/// <summary>What to do with errors of a type and the types derived from it.</summary>
-internal readonly record struct Rule<T>(Type ErrorType, T Action);

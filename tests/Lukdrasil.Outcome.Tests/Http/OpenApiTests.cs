@@ -24,6 +24,16 @@ public sealed class OpenApiTests
     }
 
     [Fact]
+    public async Task OpenApi_announces_a_built_in_sub_case_with_the_status_of_its_kind()
+    {
+        var answer = await Send(app => app.MapGroup("").WithErrorMapping(o => o.MapStatus<ConflictError>(400))
+            .MapGet("/x", Result () => Result.Success()).ProducesError<LockedError>(), "/openapi/v1.json");
+
+        JsonElement responses = Json(answer.Body).GetProperty("paths").GetProperty("/x").GetProperty("get").GetProperty("responses");
+        Assert.Equal(["204", "400", "default"], responses.EnumerateObject().Select(p => p.Name).Order());
+    }
+
+    [Fact]
     public async Task OpenApi_describes_the_value_not_the_result()
     {
         var answer = await Send(app =>

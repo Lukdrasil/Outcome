@@ -98,11 +98,15 @@ public sealed class MappingTests
         await Assert.ThrowsAsync<InvalidOperationException>(() => Get(Result () => new WritesStatus()));
     }
 
-    // The response had the member twice.
+    // The response had the member twice. errorCodes was let through when the error had codes of its own.
     [Fact]
-    public async Task Data_cannot_take_the_name_of_a_member_of_the_problem() =>
+    public async Task Data_cannot_take_the_name_of_a_member_of_the_problem()
+    {
         await Assert.ThrowsAsync<InvalidOperationException>(
             () => Get(Result () => UserNotFound, o => o.CustomizeProblem<Error>((_, problem) => problem.Extensions["status"] = "gone")));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => Get(Result () => Error.Validation([new("name", "Required.", "NAME.REQUIRED")]),
+            o => o.CustomizeProblem<Error>((_, problem) => problem.Extensions["errorCodes"] = "mine")));
+    }
 
     [Fact]
     public async Task An_error_defines_its_status_and_data()
@@ -129,6 +133,19 @@ public sealed class MappingTests
         Assert.Equal(HttpStatusCode.NotFound,
             (await Send(app => app.MapGet("/x", Handler), application: o => o.MapStatus<Discontinued>(404))).Status);
         Assert.Equal(HttpStatusCode.NotFound, (await Get(Result () => new Recalled(), o => o.MapStatus<Discontinued>(404))).Status);
+        Assert.Equal(HttpStatusCode.NotFound, (await Send(app => app.MapGet("/x", Result () => new Recalled())
+            .WithErrorMapping(o => o.MapStatus<NotFoundError>(400)), application: o => o.MapStatus<Discontinued>(404))).Status);
+    }
+
+    // The built-in status of a sub-case won over a mapping of its kind.
+    [Fact]
+    public async Task A_mapping_of_a_kind_covers_its_built_in_sub_cases()
+    {
+        Assert.Equal(HttpStatusCode.BadRequest, (await Get(Result () => Error.Locked("L", "l"), o => o.MapStatus<ConflictError>(400))).Status);
+        Assert.Equal(HttpStatusCode.BadRequest, (await Get(Result () => Error.Unprocessable("U", "u"), o => o.MapStatus<InvalidError>(400))).Status);
+        Assert.Equal(HttpStatusCode.ServiceUnavailable,
+            (await Send(app => app.MapGet("/x", Result () => Error.Upstream("U", "u")), application: o => o.MapStatus<UnavailableError>(503))).Status);
+        Assert.Equal(418, (int)(await Get(Result () => UserNotFound, o => o.MapStatus<Error>(418))).Status);
     }
 
     [Fact]

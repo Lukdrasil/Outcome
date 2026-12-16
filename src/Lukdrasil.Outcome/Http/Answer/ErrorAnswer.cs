@@ -11,20 +11,20 @@ internal closed record ErrorAnswer
     {
         AnsweredError answered = new(error);
         ErrorMapping mapping = ErrorMapping.Of(httpContext);
+        // What the client does not learn from the response must be in the log of a production application.
+        LogLevel? hidden = answered.IsHidden ? LogLevel.Information : null;
         if (askHandlers && mapping.Handle(answered, httpContext) is { } response)
         {
-            return new Handled(response, answered.IsHidden);
+            return new Handled(response, hidden);
         }
 
         int status = mapping.StatusOf(answered);
-        ProblemDetails body = ProblemResponse.Create(answered, status, problem => mapping.Customize(answered, problem));
-        // What the client does not learn from the response must be in the log of a production application.
-        LogLevel level = ProblemResponse.IsSecret(status) ? LogLevel.Error : answered.IsHidden ? LogLevel.Information : LogLevel.Debug;
-        return new Problem(status, body, level);
+        ProblemDetails body = ProblemResponse.Create(answered, status, mapping);
+        return new Problem(status, body, ProblemResponse.IsSecret(status) ? LogLevel.Error : hidden ?? LogLevel.Debug);
     }
 
-    /// <summary>A handler answered. <paramref name="IsHidden"/>: it answered the public error, so the original belongs to the log.</summary>
-    public sealed record Handled(IResult Response, bool IsHidden) : ErrorAnswer;
+    /// <summary>A handler answered. <paramref name="LogLevel"/>: null when the response hides nothing, so there is nothing to log.</summary>
+    public sealed record Handled(IResult Response, LogLevel? LogLevel) : ErrorAnswer;
 
     public sealed record Problem(int Status, ProblemDetails Body, LogLevel LogLevel) : ErrorAnswer;
 }

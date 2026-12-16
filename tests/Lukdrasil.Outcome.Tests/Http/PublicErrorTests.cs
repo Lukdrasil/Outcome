@@ -76,6 +76,15 @@ public sealed class PublicErrorTests
     }
 
     [Fact]
+    public async Task A_handler_that_answers_an_error_hiding_nothing_leaves_no_log()
+    {
+        var answer = await Get(Result () => UserNotFound, o => o.OnError<NotFoundError>(_ => TypedResults.Text("gone")));
+
+        Assert.Equal("gone", answer.Body);
+        Assert.DoesNotContain(answer.Log.Lines, l => l.Contains("USER.NOT_FOUND", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public async Task A_public_error_that_hides_itself_stays_hidden()
     {
         foreach (Error error in new Error[] { new StepFailed(new OtherTenant("acme")), new StepFailed(new StepFailed(new OtherTenant("acme"))) })
