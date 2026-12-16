@@ -79,7 +79,7 @@ internal static class ProblemResponse
                 CheckName(name, error);
             }
         }
-        else
+        else if (problem.Extensions is not null)
         {
             foreach (string name in problem.Extensions.Keys)
             {

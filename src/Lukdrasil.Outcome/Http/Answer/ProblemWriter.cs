@@ -136,7 +136,7 @@ internal static class ProblemWriter
                 WriteExtension(writer, name, value, options);
             }
         }
-        else
+        else if (problem.Extensions is not null)
         {
             foreach ((string name, object? value) in problem.Extensions)
             {

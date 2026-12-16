@@ -162,6 +162,19 @@ public sealed class ProblemJsonTests
     }
 
     [Fact]
+    public async Task Data_set_to_null_is_written_as_no_data()
+    {
+        Error error = Error.NotFound("USER.NOT_FOUND", "User not found.").With("limit", 5);
+        Action<ErrorMappingOptions> mapping = o => o.CustomizeProblem<Error>((_, p) => p.Extensions = null!);
+
+        var ours = await Answer(error, _ => { }, mapping, services => { });
+        var aspNet = await Answer(error, _ => { }, mapping, services => services.AddSingleton<IProblemDetailsService, Declining>());
+
+        Assert.Equal(aspNet.Response, ours.Response);
+        Assert.DoesNotContain(ours.Log.Lines, line => line.Contains("Writing value of type"));
+    }
+
+    [Fact]
     public async Task Field_errors_and_data_in_other_dictionaries_are_written_as_ASP_NET_writes_them()
     {
         Error error = Error.Validation([new("name", "Required.", "NAME.REQUIRED"), new("Age", "Must be positive.")]);
