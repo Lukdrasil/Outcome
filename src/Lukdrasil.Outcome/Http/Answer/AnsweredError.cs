@@ -7,18 +7,20 @@ internal sealed class AnsweredError
 
     public AnsweredError(Error original)
     {
-        List<Error> errors = [original];
-        while (errors[^1].PublicError is { } next && !next.Equals(errors[^1]))
+        Original = original;
+        Public = original;
+        List<Error>? errors = null;
+        while (Public.PublicError is { } next && !next.Equals(Public))
         {
+            errors ??= [original];
             errors.Add(errors.Count < MaxPublicErrors
                 ? next
                 : throw new InvalidOperationException($"The {nameof(Error.PublicError)} of {original.GetType()} never ends."));
+            Public = next;
         }
 
-        Original = original;
-        Public = errors[^1];
         // Of two errors of one type only the later one is public enough for a mapping of that type.
-        OriginalFirst = [.. Enumerable.Reverse(errors).DistinctBy(e => e.GetType()).Reverse()];
+        OriginalFirst = errors is null ? [original] : [.. Enumerable.Reverse(errors).DistinctBy(e => e.GetType()).Reverse()];
     }
 
     public Error Original { get; }

@@ -112,10 +112,29 @@ public closed record Error(string Code, string Description) : IResult, IEndpoint
     public static Error Failure(string code, string description) => new FailureError(code, description);
 
     /// <inheritdoc/>
-    public virtual bool Equals(Error? other) =>
-        other is not null && EqualityContract == other.EqualityContract && Code == other.Code && Description == other.Description
-        && Details.Count == other.Details.Count
-        && Details.All(d => other.Details.TryGetValue(d.Key, out object? value) && Equals(d.Value, value));
+    public virtual bool Equals(Error? other)
+    {
+        if (ReferenceEquals(this, other))
+        {
+            return true;
+        }
+
+        if (other is null || EqualityContract != other.EqualityContract || Code != other.Code || Description != other.Description
+            || Details.Count != other.Details.Count)
+        {
+            return false;
+        }
+
+        foreach ((string name, object? value) in Details)
+        {
+            if (!other.Details.TryGetValue(name, out object? otherValue) || !Equals(value, otherValue))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
 
     /// <inheritdoc/>
     public override int GetHashCode() => HashCode.Combine(EqualityContract, Code, Description);
