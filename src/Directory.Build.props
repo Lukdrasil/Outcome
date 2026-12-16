@@ -1,7 +1,7 @@
 <Project>
   <Import Project="$([MSBuild]::GetPathOfFileAbove('Directory.Build.props', '$(MSBuildThisFileDirectory)../'))" />
   <PropertyGroup>
-    <Version Condition="'$(Version)' == ''">3.0.0-preview.1</Version>
+    <Version Condition="'$(Version)' == ''">0.0.1</Version>
     <Authors>Lukáš Drábek</Authors>
     <Copyright>Copyright © 2025-2026 Lukáš Drábek</Copyright>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
@@ -9,6 +9,7 @@
     <PackageOutputPath>$(MSBuildThisFileDirectory)../artifacts</PackageOutputPath>
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
     <PublishRepositoryUrl>true</PublishRepositoryUrl>
+    <ContinuousIntegrationBuild Condition="'$(GITHUB_ACTIONS)' == 'true'">true</ContinuousIntegrationBuild>
     <IncludeSymbols>true</IncludeSymbols>
     <SymbolPackageFormat>snupkg</SymbolPackageFormat>
   </PropertyGroup>

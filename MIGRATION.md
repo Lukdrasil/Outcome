@@ -1,4 +1,4 @@
-# Migrating to Lukdrasil.Outcome 3
+# Migrating to Lukdrasil.Outcome
 
 From `Lukdrasil.Error`, `Lukdrasil.Result` and `Lukdrasil.Validation`. The three packages become one, for .NET 11 only.
 

@@ -1,6 +1,6 @@
 name: Publish NuGet package
 
-# Pushing a tag publishes, and the tag is the version: v3.0.0 publishes 3.0.0.
+# Pushing a tag publishes, and the tag is the version: v0.0.1 publishes 0.0.1.
 # A manual run only builds the package and keeps it as an artifact.
 #
 # nuget.org needs a Trusted Publishing policy for this repository and this file,
