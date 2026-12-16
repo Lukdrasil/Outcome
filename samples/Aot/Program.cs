@@ -2,11 +2,17 @@ using System.Text.Json.Serialization;
 
 using Lukdrasil.Outcome;
 
+using Microsoft.AspNetCore.Mvc;
+
 // A small application published with Native AOT. PublishAot turns on the Request Delegate Generator, so this project also checks that the generated
 // endpoint code compiles against results.
 WebApplicationBuilder builder = WebApplication.CreateSlimBuilder(args);
 builder.Services.ConfigureHttpJsonOptions(o => o.SerializerOptions.TypeInfoResolverChain.Insert(0, AppJson.Default));
-builder.Services.AddProblemDetails();
+if (builder.Configuration["ProblemDetailsService"] != "off")
+{
+    builder.Services.AddProblemDetails();
+}
+
 builder.Services.AddOpenApi();
 builder.Services.Configure<ErrorMappingOptions>(o => o.MapStatus<InvalidError>(StatusCodes.Status422UnprocessableEntity));
 
@@ -43,4 +49,6 @@ internal sealed record NewUser(string? Name);
 
 [JsonSerializable(typeof(User))]
 [JsonSerializable(typeof(NewUser))]
+[JsonSerializable(typeof(ProblemDetails))]
+[JsonSerializable(typeof(HttpValidationProblemDetails))]
 internal sealed partial class AppJson : JsonSerializerContext;
