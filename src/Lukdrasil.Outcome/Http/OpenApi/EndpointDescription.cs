@@ -48,7 +48,8 @@ internal static class EndpointDescription
             endpoint.ApplicationServices.GetService<IOptions<HttpJsonOptions>>()?.Value.SerializerOptions.TryGetTypeInfo(typeof(ProblemDetails), out _) == false)
         {
             throw new InvalidOperationException(
-                $"The JSON options cannot write {nameof(ProblemDetails)}, so errors cannot be answered. Call builder.Services.AddProblemDetails().");
+                $"The JSON options cannot write {nameof(ProblemDetails)}, so errors cannot be answered. Call builder.Services.AddProblemDetails(), "
+                + $"or put {nameof(ProblemDetails)} and {nameof(HttpValidationProblemDetails)} in your JsonSerializerContext.");
         }
 
         endpoint.Metadata.Add(new ProducesDefaultResponseTypeAttribute(typeof(ProblemDetails)));

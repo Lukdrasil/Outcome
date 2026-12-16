@@ -56,7 +56,7 @@ internal static class ProblemResponse
         // After the check, which takes every member in the data for a mistake.
         if (codes is { Count: > 0 })
         {
-            problem.Extensions[ErrorCodes] = codes;
+            (problem.Extensions ??= new Dictionary<string, object?>(StringComparer.Ordinal))[ErrorCodes] = codes;
         }
 
         return problem;
@@ -71,7 +71,7 @@ internal static class ProblemResponse
                 + "Set it with MapStatus or [ErrorStatus], or answer with another error from OnError.");
         }
 
-        // The extensions are a Dictionary unless a change replaced them. Its own enumerator allocates nothing.
+        // The extensions are a Dictionary unless a change replaced or cleared them. Its own enumerator allocates nothing.
         if (problem.Extensions is Dictionary<string, object?> extensions)
         {
             foreach ((string name, _) in extensions)

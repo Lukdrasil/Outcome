@@ -179,6 +179,19 @@ public sealed class ProblemJsonTests
     }
 
     [Fact]
+    public async Task Field_codes_are_kept_when_the_data_is_set_to_null()
+    {
+        Error error = Error.Validation([new("name", "Required.", "NAME.REQUIRED")]);
+        Action<ErrorMappingOptions> mapping = o => o.CustomizeProblem<Error>((_, p) => p.Extensions = null!);
+
+        var ours = await Answer(error, _ => { }, mapping, services => { });
+        var aspNet = await Answer(error, _ => { }, mapping, services => services.AddSingleton<IProblemDetailsService, Declining>());
+
+        Assert.Equal(aspNet.Response, ours.Response);
+        Assert.Contains("\"errorCodes\":{\"name\":[\"NAME.REQUIRED\"]}", ours.Response.Body);
+    }
+
+    [Fact]
     public async Task Field_errors_and_data_in_other_dictionaries_are_written_as_ASP_NET_writes_them()
     {
         Error error = Error.Validation([new("name", "Required.", "NAME.REQUIRED"), new("Age", "Must be positive.")]);
