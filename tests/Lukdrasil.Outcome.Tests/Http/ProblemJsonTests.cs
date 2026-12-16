@@ -96,30 +96,75 @@ public sealed class ProblemJsonTests
         Assert.Contains(answer.Log.Lines, line => line.Contains("Writing value of type"));
     }
 
-    [Fact]
-    public async Task A_value_that_fails_to_serialize_leaves_the_body_as_ASP_NET_leaves_it()
+    // The serializer commits what the writer holds, and a large problem outgrows the first buffer, so only a whole problem may reach the body.
+    // ASP.NET commits the start of a problem that outgrows its first buffer.
+    [Theory]
+    [InlineData("alone", true)]
+    [InlineData("after a date", true)]
+    [InlineData("after 5 KB", false)]
+    public async Task A_value_that_fails_to_serialize_leaves_the_body_empty(string place, bool asAspNet)
     {
-        Action<ErrorMappingOptions> mapping = o => o.CustomizeProblem<Error>((_, p) => p.Extensions["broken"] = new Broken());
+        Action<ErrorMappingOptions> mapping = o => o.CustomizeProblem<Error>((_, p) =>
+        {
+            if (place == "after a date")
+            {
+                p.Extensions["when"] = new DateTimeOffset(2026, 1, 2, 3, 4, 5, TimeSpan.Zero);
+            }
 
-        var ours = await Failing(services => { });
-        var aspNet = await Failing(services => services.AddSingleton<IProblemDetailsService, Declining>());
+            if (place == "after 5 KB")
+            {
+                p.Detail = new string('x', 5 * 1024);
+            }
+
+            p.Extensions["broken"] = new Broken();
+        });
+
+        var ours = await Committed(_ => { }, mapping, services => { });
+        var aspNet = await Committed(_ => { }, mapping, services => services.AddSingleton<IProblemDetailsService, Declining>());
+
+        Assert.Equal(asAspNet, aspNet == ours);
+        Assert.Equal((nameof(InvalidOperationException), ""), ours);
+    }
+
+    // The library's writer neither checks the JSON nor allows more depth than the serializer's own writer.
+    [Theory]
+    [InlineData(1, 2)]
+    [InlineData(70, 1)]
+    public async Task A_converter_that_writes_invalid_JSON_fails_as_under_ASP_NET(int depth, int values)
+    {
+        Action<HttpJsonOptions> json = o => o.SerializerOptions.Converters.Add(new Misbehaving(depth, values));
+        Action<ErrorMappingOptions> mapping = o => o.CustomizeProblem<Error>((_, p) => p.Extensions["odd"] = new Odd());
+
+        var ours = await Committed(json, mapping, services => { });
+        var aspNet = await Committed(json, mapping, services => services.AddSingleton<IProblemDetailsService, Declining>());
 
         Assert.Equal(aspNet, ours);
-        Assert.Equal("", ours);
+    }
 
-        async Task<string> Failing(Action<IServiceCollection> configure)
+    // The failure, if any, and what reached the response body.
+    private static async Task<(string? Failure, string Body)> Committed(
+        Action<HttpJsonOptions> json, Action<ErrorMappingOptions> mapping, Action<IServiceCollection> configure)
+    {
+        ServiceCollection services = new();
+        services.AddLogging();
+        services.Configure(mapping);
+        services.Configure(json);
+        configure(services);
+        DefaultHttpContext context = new() { RequestServices = services.BuildServiceProvider() };
+        using MemoryStream body = new();
+        context.Response.Body = body;
+        string? failure = null;
+        try
         {
-            ServiceCollection services = new();
-            services.AddLogging();
-            services.Configure(mapping);
-            configure(services);
-            DefaultHttpContext context = new() { RequestServices = services.BuildServiceProvider() };
-            using MemoryStream body = new();
-            context.Response.Body = body;
-            await Assert.ThrowsAsync<InvalidOperationException>(() => ((IResult)(Result<int>)TestApp.UserNotFound).ExecuteAsync(context));
-            await context.Response.BodyWriter.FlushAsync();
-            return Encoding.UTF8.GetString(body.ToArray());
+            await ((IResult)(Result<int>)TestApp.UserNotFound).ExecuteAsync(context);
         }
+        catch (Exception exception)
+        {
+            failure = exception.GetType().Name;
+        }
+
+        await context.Response.BodyWriter.FlushAsync();
+        return (failure, Encoding.UTF8.GetString(body.ToArray()));
     }
 
     private static async Task<((int Status, string? ContentType, string Body) Response, TestApp.LogSink Log)> Answer(
@@ -159,6 +204,31 @@ public sealed class ProblemJsonTests
 
         public JsonTypeInfo? GetTypeInfo(Type type, JsonSerializerOptions options) =>
             type == typeof(HttpValidationProblemDetails) ? null : _resolver.GetTypeInfo(type, options);
+    }
+
+    private sealed class Odd;
+
+    // Writes a value nested this deep, this many times.
+    private sealed class Misbehaving(int depth, int values) : JsonConverter<Odd>
+    {
+        public override Odd Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options) => throw new NotSupportedException();
+
+        public override void Write(Utf8JsonWriter writer, Odd value, JsonSerializerOptions options)
+        {
+            for (int i = 0; i < values; i++)
+            {
+                for (int level = 1; level < depth; level++)
+                {
+                    writer.WriteStartArray();
+                }
+
+                writer.WriteStringValue("odd");
+                for (int level = 1; level < depth; level++)
+                {
+                    writer.WriteEndArray();
+                }
+            }
+        }
     }
 
     private sealed class Broken

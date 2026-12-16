@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.IO.Pipelines;
 using System.Runtime.CompilerServices;
 using System.Text.Json;
@@ -36,10 +37,13 @@ internal static class ProblemWriter
             ? _layouts.GetValue(options, Layout.Of)
             : null;
 
-    // The writer of the last problem on this thread, kept as System.Text.Json keeps its own. Taken while it writes, so a write that fails
-    // leaves it behind.
+    // A buffer this size or smaller is kept for the next problem.
+    private const int KeptBufferSize = 16 * 1024;
+
+    // The writer of the last problem on this thread and the buffer it writes into, kept as System.Text.Json keeps its own. Taken while it
+    // writes, so a write that fails leaves it behind.
     [ThreadStatic]
-    private static (Layout? Layout, Utf8JsonWriter? Writer) t_idle;
+    private static (Layout? Layout, Utf8JsonWriter? Writer, ArrayBufferWriter<byte>? Buffer) t_idle;
 
     public static Task WriteAsync(HttpContext httpContext, ProblemDetails problem, int status, Layout? layout)
     {
@@ -54,30 +58,35 @@ internal static class ProblemWriter
         HttpResponse response = httpContext.Response;
         response.StatusCode = status;
         response.ContentType = "application/problem+json";
-        PipeWriter body = response.BodyWriter;
-        Utf8JsonWriter writer = Take(body, layout);
+        (Layout? idleLayout, Utf8JsonWriter? writer, ArrayBufferWriter<byte>? buffer) = t_idle;
+        t_idle = default;
+        if (writer is null || buffer is null || idleLayout != layout)
+        {
+            buffer = new();
+            writer = new(buffer, layout.WriterOptions);
+        }
+
         Write(writer, problem, status, layout);
 
         // Only a whole problem reaches the response, as with ASP.NET.
         writer.Flush();
-        writer.Reset(Stream.Null);
-        t_idle = (layout, writer);
-
-        ValueTask<FlushResult> flush = body.FlushAsync();
-        return flush.IsCompletedSuccessfully ? Task.CompletedTask : flush.AsTask();
-    }
-
-    private static Utf8JsonWriter Take(PipeWriter body, Layout layout)
-    {
-        (Layout? idleLayout, Utf8JsonWriter? idle) = t_idle;
-        t_idle = default;
-        if (idle is null || idleLayout != layout)
+        PipeWriter body = response.BodyWriter;
+        body.Write(buffer.WrittenSpan);
+        if (buffer.Capacity <= KeptBufferSize)
         {
-            return new(body, layout.WriterOptions);
+            buffer.ResetWrittenCount();
+            writer.Reset();
+            t_idle = (layout, writer, buffer);
         }
 
-        idle.Reset(body);
-        return idle;
+        ValueTask<FlushResult> flush = body.FlushAsync();
+        if (flush.IsCompletedSuccessfully)
+        {
+            _ = flush.Result;
+            return Task.CompletedTask;
+        }
+
+        return flush.AsTask();
     }
 
     // In the order of ProblemDetails and its JSON attributes: the members, the field errors, then the extension data as it is.
@@ -209,7 +218,8 @@ internal static class ProblemWriter
                 IndentCharacter = options.IndentCharacter,
                 IndentSize = options.IndentSize,
                 NewLine = options.NewLine,
-                MaxDepth = options.MaxDepth,
+                MaxDepth = options.MaxDepth == 0 ? 64 : options.MaxDepth,
+                SkipValidation = true,
             };
             Type = Encode("type");
             Title = Encode("title");
