@@ -101,10 +101,48 @@ public class ErrorTests
     [Fact]
     public void Validation_error_needs_a_field() =>
         Assert.Throws<ArgumentException>(() => Error.Validation([]));
+
+    // A cast must not change an error, nor the empty data every error shares.
+    [Fact]
+    public void The_data_of_an_error_cannot_be_changed()
+    {
+        Error plain = Error.Conflict("C", "d");
+        Error withData = plain.With("a", 1);
+        Error merged = Result.Combine(Error.Validation("x", "Bad.").With("a", 1), Error.Validation("y", "Bad.")).Error;
+
+        foreach (Error error in new[] { plain, withData, merged })
+        {
+            Assert.Throws<NotSupportedException>(() => ((IDictionary<string, object?>)error.Details).Add("b", 2));
+        }
+    }
+
+    [Fact]
+    public void Data_cannot_take_the_name_of_a_member_in_any_case() =>
+        Assert.Throws<ArgumentException>(() => Error.Conflict("C", "d").With("Status", 1));
+
+    [Fact]
+    public void A_validation_error_without_fields_still_prints_and_compares()
+    {
+        InvalidError error = new("C", "d") { Fields = null! };
+
+        Assert.Empty(error.Fields);
+        Assert.Contains("C", error.ToString(), StringComparison.Ordinal);
+        Assert.Equal(new InvalidError("C", "d"), error);
+    }
+
+    public sealed record Holder(Result<int> Count);
+
+    [Fact]
+    public void A_result_inside_an_object_says_it_is_not_serializable_without_reflection() =>
+        Assert.Contains(
+            "not serializable",
+            Assert.Throws<NotSupportedException>(() => JsonSerializer.Serialize(new Holder(1), ErrorJson.Default.Holder)).Message,
+            StringComparison.Ordinal);
 }
 
 // Metadata without reflection, as under native AOT.
 [JsonSerializable(typeof(Error))]
 [JsonSerializable(typeof(ErrorTests.DoorLocked))]
 [JsonSerializable(typeof(int))]
+[JsonSerializable(typeof(ErrorTests.Holder))]
 internal sealed partial class ErrorJson : JsonSerializerContext;

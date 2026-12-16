@@ -40,7 +40,7 @@ public readonly record struct Result<T> : IResult, IEndpointMetadataProvider, Re
 
     /// <summary>The error of a failure.</summary>
     /// <exception cref="InvalidOperationException">The result is a success.</exception>
-    public Error Error => _isSuccess ? throw ResultGuard.NoError(_value) : ErrorOrDefault;
+    public Error Error => _isSuccess ? throw ResultGuard.NoError<T>() : ErrorOrDefault;
 
     private Error ErrorOrDefault => _error ?? Error.Uninitialized;
 
@@ -62,11 +62,24 @@ public readonly record struct Result<T> : IResult, IEndpointMetadataProvider, Re
 
     /// <inheritdoc cref="Result.op_Equality(Result, Error?)"/>
     // See Result: generated endpoint code checks result == null.
-    public static bool operator ==(Result<T> result, Error? error) =>
-        error is null ? result.Equals(default(Result<T>)) : result.Equals(Failure(error));
+    public static bool operator ==(Result<T> result, Error? error) => error is not null && result.Equals(Failure(error));
 
     /// <inheritdoc cref="Result.op_Equality(Result, Error?)"/>
     public static bool operator !=(Result<T> result, Error? error) => !(result == error);
+
+    /// <inheritdoc cref="Result.op_Equality(Result, Error?)"/>
+    public static bool operator ==(Error? error, Result<T> result) => result == error;
+
+    /// <inheritdoc cref="Result.op_Equality(Result, Error?)"/>
+    public static bool operator !=(Error? error, Result<T> result) => !(result == error);
+
+    /// <summary>Whether both are successes with equal values, or failures with equal errors. The default value equals a failure with its error.</summary>
+    public bool Equals(Result<T> other) =>
+        _isSuccess == other._isSuccess &&
+        (_isSuccess ? EqualityComparer<T>.Default.Equals(_value, other._value) : ErrorOrDefault.Equals(other.ErrorOrDefault));
+
+    /// <inheritdoc/>
+    public override int GetHashCode() => _isSuccess ? HashCode.Combine(_value) : ErrorOrDefault.GetHashCode();
 
     /// <inheritdoc cref="Result.IsFailure"/>
     public bool IsFailure([NotNullWhen(true)] out Error? error)
@@ -115,7 +128,7 @@ public readonly record struct Result<T> : IResult, IEndpointMetadataProvider, Re
 
     /// <summary>Fails with the error when the value does not meet the condition; a failure is passed on.</summary>
     /// <example><code>order.Ensure(o => !o.IsShipped, OrderErrors.Shipped)</code></example>
-    public Result<T> Ensure(Func<T, bool> condition, Error error) => Ensure(condition, _ => error);
+    public Result<T> Ensure(Func<T, bool> condition, Error error) => !_isSuccess || condition(_value!) ? this : Failure(error);
 
     /// <summary>Fails with an error made from the value when the value does not meet the condition; a failure is passed on.</summary>
     public Result<T> Ensure(Func<T, bool> condition, Func<T, Error> error) =>
@@ -136,7 +149,8 @@ public readonly record struct Result<T> : IResult, IEndpointMetadataProvider, Re
 
     /// <summary>Fails with the error when the value does not meet the asynchronous condition; a failure is passed on.</summary>
     /// <example><code>user.EnsureAsync(u => users.IsEmailFreeAsync(u.Email), UserErrors.EmailTaken)</code></example>
-    public Task<Result<T>> EnsureAsync(Func<T, Task<bool>> condition, Error error) => EnsureAsync(condition, _ => error);
+    public async Task<Result<T>> EnsureAsync(Func<T, Task<bool>> condition, Error error) =>
+        !_isSuccess || await condition(_value!).ConfigureAwait(false) ? this : Failure(error);
 
     /// <summary>Fails with an error made from the value when the value does not meet the asynchronous condition; a failure is passed on.</summary>
     public async Task<Result<T>> EnsureAsync(Func<T, Task<bool>> condition, Func<T, Error> error) =>
@@ -175,6 +189,38 @@ public readonly record struct Result<T> : IResult, IEndpointMetadataProvider, Re
 
         return this;
     }
+
+    /// <summary>Runs the asynchronous action with the value of a success, for logging, events and the like; the result is passed on.</summary>
+    public async Task<Result<T>> TapAsync(Func<T, Task> action)
+    {
+        if (_isSuccess)
+        {
+            await action(_value!).ConfigureAwait(false);
+        }
+
+        return this;
+    }
+
+    /// <summary>Runs the asynchronous action with the error of a failure; the result is passed on.</summary>
+    public async Task<Result<T>> TapErrorAsync(Func<Error, Task> action)
+    {
+        if (!_isSuccess)
+        {
+            await action(ErrorOrDefault).ConfigureAwait(false);
+        }
+
+        return this;
+    }
+
+    /// <summary>An asynchronous action here would run unawaited, as <c>async void</c>.</summary>
+    [Obsolete("Nothing would await this action. Use TapAsync.", error: true)]
+    [EditorBrowsable(EditorBrowsableState.Never)]
+    public Result<T> Tap(Func<T, Task> action) => throw new NotSupportedException();
+
+    /// <summary>An asynchronous action here would run unawaited, as <c>async void</c>.</summary>
+    [Obsolete("Nothing would await this action. Use TapErrorAsync.", error: true)]
+    [EditorBrowsable(EditorBrowsableState.Never)]
+    public Result<T> TapError(Func<Error, Task> action) => throw new NotSupportedException();
 
     /// <summary>The <c>select</c> of a query expression: <see cref="Map"/> under the name the compiler looks for.</summary>
     [EditorBrowsable(EditorBrowsableState.Never)]

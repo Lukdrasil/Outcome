@@ -58,14 +58,21 @@ internal static class EndpointDescription
     public static void DescribeError(Type errorType, EndpointBuilder endpoint)
     {
         int status = ErrorMapping.Of(endpoint).StatusOf(errorType);
-        // Two errors can share a status.
-        if (!endpoint.Metadata.OfType<IProducesResponseTypeMetadata>().Any(m => m.StatusCode == status))
+        Type body = ProblemResponse.ListsFields(status, errorType) ? typeof(HttpValidationProblemDetails) : typeof(ProblemDetails);
+
+        // Two errors can share a status. The body with the fields describes a problem without them as well.
+        IProducesResponseTypeMetadata? announced = endpoint.Metadata.OfType<IProducesResponseTypeMetadata>().FirstOrDefault(m => m.StatusCode == status);
+        if (announced is not null)
         {
-            Type body = !ProblemResponse.IsSecret(status) && typeof(InvalidError).IsAssignableFrom(errorType)
-                ? typeof(HttpValidationProblemDetails)
-                : typeof(ProblemDetails);
-            endpoint.Metadata.Add(new ProducesResponseTypeMetadata(status, body, ["application/problem+json"]));
+            if (body != typeof(HttpValidationProblemDetails) || announced.Type != typeof(ProblemDetails))
+            {
+                return;
+            }
+
+            endpoint.Metadata.Remove(announced);
         }
+
+        endpoint.Metadata.Add(new ProducesResponseTypeMetadata(status, body, ["application/problem+json"]));
     }
 
     // Native AOT has the shared code of Populate for every class, such as the TypedResults. Code for a struct is only made at run time.

@@ -7,7 +7,7 @@ namespace Lukdrasil.Outcome;
 public record InvalidError(string Code, string Description) : Error(Code, Description)
 {
     /// <summary>The rejected fields, in the order they were reported. Empty when the error is not about fields.</summary>
-    public IReadOnlyList<FieldError> Fields { get; init; } = [];
+    public IReadOnlyList<FieldError> Fields { get; init => field = value ?? []; } = [];
 
     /// <inheritdoc/>
     public virtual bool Equals(InvalidError? other) => base.Equals(other) && Fields.SequenceEqual(other.Fields);

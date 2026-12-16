@@ -147,13 +147,27 @@ public sealed class AnswerTests
     public async Task A_validation_error_names_the_fields()
     {
         var answer = await Get(Result<User> () => Error.Validation(
-            [new("name", "Required.", "NAME.REQUIRED"), new("name", "Too short."), new("age", "Must be positive.")]));
+            [new("name", "Required.", "NAME.REQUIRED"), new("name", "Too short."), new("age", "Must be positive."),
+             new("email", "Required."), new("email", "Taken.", "EMAIL.TAKEN")]));
 
         Assert.Equal(HttpStatusCode.BadRequest, answer.Status);
         JsonElement body = Json(answer.Body);
         Assert.Equal(["Required.", "Too short."], body.GetProperty("errors").GetProperty("name").EnumerateArray().Select(e => e.GetString()));
         Assert.Equal("Must be positive.", body.GetProperty("errors").GetProperty("age")[0].GetString());
-        Assert.Equal("NAME.REQUIRED", body.GetProperty("errorCodes").GetProperty("name")[0].GetString());
+
+        // One code per message, so a client can tell which message a code belongs to.
+        JsonElement codes = body.GetProperty("errorCodes");
+        Assert.Equal(["NAME.REQUIRED", null], codes.GetProperty("name").EnumerateArray().Select(e => e.GetString()));
+        Assert.Equal([null, "EMAIL.TAKEN"], codes.GetProperty("email").EnumerateArray().Select(e => e.GetString()));
+        Assert.False(codes.TryGetProperty("age", out _));
+    }
+
+    [Fact]
+    public async Task A_validation_error_without_codes_has_no_error_codes()
+    {
+        var answer = await Get(Result<User> () => Error.Validation([new("name", "Required."), new("age", "Must be positive.")]));
+
+        Assert.False(Json(answer.Body).TryGetProperty("errorCodes", out _));
     }
 
     [Fact]

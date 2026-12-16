@@ -13,7 +13,7 @@ internal static class ProblemResponse
     private const string ErrorCodes = "errorCodes";
 
     private static readonly FrozenSet<string> _members =
-        FrozenSet.Create(StringComparer.Ordinal, "type", "title", "status", "detail", "instance", "errors", ErrorCodes);
+        FrozenSet.Create(StringComparer.OrdinalIgnoreCase, "type", "title", "status", "detail", "instance", "errors", ErrorCodes);
 
     /// <summary>Whether the response has a member of this name. Data under such a name would appear in the JSON twice.</summary>
     public static bool IsMember(string name) => _members.Contains(name);
@@ -21,11 +21,17 @@ internal static class ProblemResponse
     /// <summary>What we say about our own failure may name hosts, paths or tables. It belongs to the log.</summary>
     public static bool IsSecret(int status) => status >= StatusCodes.Status500InternalServerError;
 
+    // OpenAPI announces the body with the fields for such a type. Its errors member is optional, so an error without fields fits it too.
+    /// <summary>Whether an error of this type answers with its fields, when it has any.</summary>
+    public static bool ListsFields(int status, Type errorType) => !IsSecret(status) && typeof(InvalidError).IsAssignableFrom(errorType);
+
     public static ProblemDetails Create(AnsweredError answered, int status, ErrorMapping mapping)
     {
         Error error = answered.Public;
-        Dictionary<string, string[]>? codes = null;
-        ProblemDetails problem = !IsSecret(status) && error is InvalidError { Fields.Count: > 0 } invalid ? WithFields(invalid, out codes) : new ProblemDetails();
+        Dictionary<string, string?[]>? codes = null;
+        ProblemDetails problem = error is InvalidError { Fields.Count: > 0 } invalid && ListsFields(status, error.GetType())
+            ? WithFields(invalid, out codes)
+            : new ProblemDetails();
         problem.Status = status;
         problem.Title = string.IsNullOrWhiteSpace(error.Code) ? ReasonPhrases.GetReasonPhrase(status) : error.Code;
         if (!IsSecret(status))
@@ -60,31 +66,68 @@ internal static class ProblemResponse
                 + "Set it with MapStatus or [ErrorStatus], or answer with another error from OnError.");
         }
 
-        foreach (string name in problem.Extensions.Keys)
+        // The extensions are a Dictionary unless a change replaced them. Its own enumerator allocates nothing.
+        if (problem.Extensions is Dictionary<string, object?> extensions)
         {
-            if (IsMember(name))
+            foreach ((string name, _) in extensions)
             {
-                throw new InvalidOperationException($"The problem of {error.Code} has data named '{name}', which is a member of the response. Use another name.");
+                CheckName(name, error);
+            }
+        }
+        else
+        {
+            foreach (string name in problem.Extensions.Keys)
+            {
+                CheckName(name, error);
             }
         }
     }
 
-    private static HttpValidationProblemDetails WithFields(InvalidError error, out Dictionary<string, string[]> codes)
+    private static void CheckName(string name, Error error)
+    {
+        if (IsMember(name))
+        {
+            throw new InvalidOperationException($"The problem of {error.Code} has data named '{name}', which is a member of the response. Use another name.");
+        }
+    }
+
+    // One code per message, in the same order, so a client can tell which message a code belongs to. A field without codes is left out,
+    // and without any code there is nothing to build. Indexed: a foreach over the list would allocate its enumerator.
+    private static HttpValidationProblemDetails WithFields(InvalidError error, out Dictionary<string, string?[]>? codes)
     {
         HttpValidationProblemDetails problem = new();
-        codes = new(StringComparer.Ordinal);
-        foreach (FieldError field in error.Fields)
+        IReadOnlyList<FieldError> fields = error.Fields;
+        codes = null;
+        for (int i = 0; i < fields.Count; i++)
         {
-            problem.Errors[field.Field] = Append(problem.Errors, field.Field, field.Message);
-            if (field.Code is not null)
+            problem.Errors[fields[i].Field] = Append(problem.Errors, fields[i].Field, fields[i].Message);
+            if (fields[i].Code is not null)
             {
-                codes[field.Field] = Append(codes, field.Field, field.Code);
+                codes ??= new(StringComparer.Ordinal);
+            }
+        }
+
+        if (codes is null)
+        {
+            return problem;
+        }
+
+        for (int i = 0; i < fields.Count; i++)
+        {
+            codes[fields[i].Field] = Append(codes, fields[i].Field, fields[i].Code);
+        }
+
+        foreach ((string field, string?[] fieldCodes) in codes)
+        {
+            if (Array.TrueForAll(fieldCodes, code => code is null))
+            {
+                codes.Remove(field);
             }
         }
 
         return problem;
     }
 
-    private static string[] Append(IDictionary<string, string[]> byField, string field, string item) =>
-        byField.TryGetValue(field, out string[]? items) ? [.. items, item] : [item];
+    private static T[] Append<T>(IDictionary<string, T[]> byField, string field, T item) =>
+        byField.TryGetValue(field, out T[]? items) ? [.. items, item] : [item];
 }

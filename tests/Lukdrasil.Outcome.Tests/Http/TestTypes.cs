@@ -22,6 +22,9 @@ public sealed record BankDown(string Host) : UnavailableError("BANK.DOWN", "d")
     protected override void WriteTo(ProblemDetails problem) => problem.Extensions["host"] = Host;
 }
 
+[ErrorStatus(99)]
+public sealed record WrongStatus() : ConflictError("W", "w");
+
 public sealed record OtherTenant(string Tenant) : ForbiddenError("ORDER.OTHER_TENANT", $"Belongs to {Tenant}.")
 {
     protected override Error PublicError => Error.NotFound("ORDER.NOT_FOUND", "No such order.");

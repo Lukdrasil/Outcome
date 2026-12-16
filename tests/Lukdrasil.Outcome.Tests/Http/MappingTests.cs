@@ -1,4 +1,6 @@
+using System.Globalization;
 using System.Net;
+using System.Text.Json;
 
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
@@ -208,13 +210,110 @@ public sealed class MappingTests
         Assert.Equal(HttpStatusCode.Conflict, (await Send(Map, "/quota", application: Application)).Status);
     }
 
+    [Fact]
+    public async Task Outside_an_endpoint_the_mapping_of_the_application_applies()
+    {
+        static void Map(WebApplication app) => app.Run(context => ((IResult)UserNotFound).ExecuteAsync(context));
+
+        var answer = await Send(Map, "/no-endpoint", application: o => o.MapStatus<NotFoundError>(410));
+
+        Assert.Equal(HttpStatusCode.Gone, answer.Status);
+    }
+
     // A problem went out with 200, and 99 broke the response.
     [Fact]
     public void A_status_outside_400_to_599_is_rejected()
     {
         Assert.Throws<ArgumentOutOfRangeException>(() => new ErrorMappingOptions().MapStatus<NotFoundError>(200));
         Assert.Throws<ArgumentOutOfRangeException>(() => new ErrorMappingOptions().MapStatus<NotFoundError>(600));
-        Assert.Throws<ArgumentOutOfRangeException>(() => new ErrorStatusAttribute(99));
         Assert.Equal(599, new ErrorStatusAttribute(599).StatusCode);
+    }
+
+    // The attribute threw from its constructor, so reflection reported a CustomAttributeFormatException that named neither.
+    [Fact]
+    public async Task A_stated_status_outside_400_to_599_names_the_type()
+    {
+        var wrong = await Assert.ThrowsAsync<InvalidOperationException>(() => Get(Result () => new WrongStatus()));
+
+        Assert.Contains(nameof(WrongStatus), wrong.Message, StringComparison.Ordinal);
+        Assert.Contains("99", wrong.Message, StringComparison.Ordinal);
+    }
+
+    public sealed record Precedence(
+        string Rule, Func<Error> Error, Action<RouteHandlerBuilder> Announce, int Status,
+        Action<ErrorMappingOptions>? Application = null, Action<ErrorMappingOptions>? Group = null, Action<ErrorMappingOptions>? Endpoint = null)
+    {
+        public override string ToString() => Rule;
+    }
+
+    public static readonly TheoryData<Precedence> PrecedenceRules =
+    [
+        new("built-in status", () => UserNotFound, b => b.ProducesError<NotFoundError>(), 404),
+        new("the application sets the default", () => UserNotFound, b => b.ProducesError<NotFoundError>(), 410,
+            Application: o => o.MapStatus<NotFoundError>(410)),
+        new("a group beats the application", () => UserNotFound, b => b.ProducesError<NotFoundError>(), 409,
+            Application: o => o.MapStatus<NotFoundError>(410), Group: o => o.MapStatus<NotFoundError>(409)),
+        new("the endpoint beats its group", () => UserNotFound, b => b.ProducesError<NotFoundError>(), 422,
+            Group: o => o.MapStatus<NotFoundError>(409), Endpoint: o => o.MapStatus<NotFoundError>(422)),
+        new("the later call wins", () => UserNotFound, b => b.ProducesError<NotFoundError>(), 422,
+            Group: o => o.MapStatus<NotFoundError>(409).MapStatus<NotFoundError>(422)),
+        new("the most derived kind wins", () => new QuotaExceeded(1), b => b.ProducesError<QuotaExceeded>(), 420,
+            Group: o => o.MapStatus<RateLimitError>(420).MapStatus<Error>(400)),
+        new("the very type on any level beats a kind closer by", () => new Discontinued("desk"), b => b.ProducesError<Discontinued>(), 451,
+            Application: o => o.MapStatus<Discontinued>(451), Endpoint: o => o.MapStatus<NotFoundError>(409)),
+        new("a stated status beats a rule for its kind", () => new Discontinued("desk"), b => b.ProducesError<Discontinued>(), 410,
+            Endpoint: o => o.MapStatus<NotFoundError>(409)),
+        new("a rule up to the stated type beats the stated status", () => new Recalled(), b => b.ProducesError<Recalled>(), 451,
+            Application: o => o.MapStatus<Discontinued>(451)),
+        new("a kind covers its built-in sub-cases", () => Error.Locked("L", "d"), b => b.ProducesError<LockedError>(), 400,
+            Group: o => o.MapStatus<ConflictError>(400)),
+    ];
+
+    // The rules are written once now, but read for the response and for OpenAPI at different times.
+    [Theory]
+    [MemberData(nameof(PrecedenceRules))]
+    public async Task The_strongest_rule_decides_and_OpenAPI_announces_the_same(Precedence rule)
+    {
+        void Map(WebApplication app)
+        {
+            RouteGroupBuilder group = app.MapGroup("");
+            if (rule.Group is not null)
+            {
+                group.WithErrorMapping(rule.Group);
+            }
+
+            RouteHandlerBuilder endpoint = group.MapGet("/x", Result () => rule.Error());
+            if (rule.Endpoint is not null)
+            {
+                endpoint.WithErrorMapping(rule.Endpoint);
+            }
+
+            rule.Announce(endpoint);
+        }
+
+        var answer = await Send(Map, application: rule.Application);
+        var openApi = await Send(Map, "/openapi/v1.json", application: rule.Application);
+
+        Assert.Equal(rule.Status, (int)answer.Status);
+        JsonElement responses = Json(openApi.Body).GetProperty("paths").GetProperty("/x").GetProperty("get").GetProperty("responses");
+        Assert.Equal(["204", rule.Status.ToString(CultureInfo.InvariantCulture), "default"], responses.EnumerateObject().Select(p => p.Name).Order());
+    }
+
+    // The precedence table has one group. The response and OpenAPI read the levels from two factories.
+    [Fact]
+    public async Task An_inner_group_beats_its_outer_group_and_OpenAPI_announces_the_same()
+    {
+        static void Map(WebApplication app)
+        {
+            RouteGroupBuilder outer = app.MapGroup("").WithErrorMapping(o => o.MapStatus<NotFoundError>(409)).ProducesError<NotFoundError>();
+            outer.MapGroup("").WithErrorMapping(o => o.MapStatus<NotFoundError>(410)).MapGet("/x", Result () => UserNotFound);
+        }
+
+        var answer = await Send(Map);
+        var openApi = await Send(Map, "/openapi/v1.json");
+
+        Assert.Equal(HttpStatusCode.Gone, answer.Status);
+        JsonElement responses = Json(openApi.Body).GetProperty("paths").GetProperty("/x").GetProperty("get").GetProperty("responses");
+        Assert.Equal(["204", "410", "default"], responses.EnumerateObject().Select(p => p.Name).Order());
     }
 }

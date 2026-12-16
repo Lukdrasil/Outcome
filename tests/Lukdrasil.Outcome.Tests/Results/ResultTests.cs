@@ -248,15 +248,35 @@ public class ResultTests
 
     // Generated endpoint code (the Request Delegate Generator of Native AOT) checks result == null. null became an Error and threw.
     [Fact]
-    public void A_result_compared_with_null_is_compared_with_the_default()
+    public void A_result_is_never_null()
     {
         Assert.False(Check(true) == null);
         Assert.False(Parse("x") == null);
         Assert.True(Check(false) != null);
-        Assert.True(default(Result) == null);
-        Assert.True(default(Result<string>) == default);
+        // Generated endpoint code checks result == null; a default result must still reach the response.
+        Assert.False(default(Result) == null);
+        Assert.False(null == default(Result<string>));
+        // The default literal binds to the same operator as null.
+        Assert.False(default(Result<string>) == default);
+        Assert.True(default(Result<string>) == default(Result<string>));
         Assert.True(Check(false) == _notFound);
+        Assert.True(_notFound == Check(false));
         Assert.False(Parse("1") == _notFound);
+        Assert.True(_notFound != Parse("1"));
+    }
+
+    [Fact]
+    public void Results_that_read_the_same_are_equal()
+    {
+        Result unset = default;
+        Assert.Equal(unset, Result.Failure(unset.Error));
+        Assert.Equal(unset.GetHashCode(), Result.Failure(unset.Error).GetHashCode());
+        Result<int> unsetValue = default;
+        Assert.Equal(unsetValue, Result<int>.Failure(unsetValue.Error));
+        Assert.Equal(unsetValue.GetHashCode(), Result<int>.Failure(unsetValue.Error).GetHashCode());
+        Assert.Equal(Result.Success("a"), Result.Success("a"));
+        Assert.NotEqual(Result.Success("a"), Result.Success("b"));
+        Assert.NotEqual(Result<string>.Failure(_notFound), Result.Success("a"));
     }
 
     [Fact]
@@ -347,11 +367,59 @@ public class ResultTests
         Assert.Equal(4, (await Task.FromResult(age).ToResultAsync(_notFound)).Value);
     }
 
-    // A test that expected a failure got a success and could not say which.
+    // The value may be personal data, and the message ends up in logs.
     [Fact]
-    public void Reading_the_error_of_a_success_names_its_value()
+    public void Reading_the_error_of_a_success_names_the_type_of_its_value_only()
     {
         var success = Assert.Throws<InvalidOperationException>(() => Parse("42").Error);
-        Assert.Contains("42", success.Message, StringComparison.Ordinal);
+        Assert.Contains("System.Int32", success.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("42", success.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task An_asynchronous_tap_is_awaited()
+    {
+        List<string> log = [];
+        async Task Note(string text)
+        {
+            await Task.Yield();
+            log.Add(text);
+        }
+
+        await Check(true).TapAsync(() => Note("sync"));
+        await Task.FromResult(Check(true)).TapAsync(async () => await Note("task"));
+        await Parse("x").TapErrorAsync(e => Note(e.Code));
+        await Task.FromResult(Check(false)).TapErrorAsync(e => Note(e.Code));
+        await Parse("5").TapAsync(v => Note($"value {v}"));
+        await Task.FromResult(Parse("y")).TapErrorAsync(async e => await Note("task " + e.Code));
+
+        Assert.Equal(["sync", "task", "NUMBER.INVALID", "USER.NOT_FOUND", "value 5", "task NUMBER.INVALID"], log);
+    }
+
+    [Fact]
+    public async Task A_result_without_a_value_maps_and_ensures_asynchronously()
+    {
+        Assert.Equal(5, (await Check(true).MapAsync(() => Task.FromResult(5))).Value);
+        Assert.Equal(6, (await Task.FromResult(Check(true)).MapAsync(() => 6)).Value);
+        Assert.Equal(_notFound, (await Task.FromResult(Check(false)).MapAsync(() => Task.FromResult(7))).Error);
+        Assert.True((await Check(true).EnsureAsync(() => Task.FromResult(true), _notFound)).IsSuccess);
+        Assert.Equal(_notFound, (await Task.FromResult(Check(true)).EnsureAsync(() => false, _notFound)).Error);
+        Assert.Equal(_notFound, (await Task.FromResult(Check(true)).EnsureAsync(() => Task.FromResult(false), _notFound)).Error);
+    }
+
+    [Fact]
+    public void Ensure_and_Combine_allocate_nothing_for_successes()
+    {
+        Result<int> five = 5;
+        Func<int, bool> positive = value => value > 0;
+        Func<int, int, int> add = (a, b) => a + b;
+        _ = five.Ensure(positive, _notFound);
+        _ = Result.Combine(five, five, add);
+
+        long before = GC.GetAllocatedBytesForCurrentThread();
+        _ = five.Ensure(positive, _notFound);
+        _ = Result.Combine(five, five, add);
+
+        Assert.Equal(0, GC.GetAllocatedBytesForCurrentThread() - before);
     }
 }

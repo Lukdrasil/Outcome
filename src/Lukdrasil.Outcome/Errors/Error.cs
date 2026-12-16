@@ -1,3 +1,4 @@
+using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.Reflection;
 using System.Runtime.CompilerServices;
@@ -26,15 +27,12 @@ namespace Lukdrasil.Outcome;
 [JsonConverter(typeof(ErrorConverter))]
 public closed record Error(string Code, string Description) : IResult, IEndpointMetadataProvider, Error.IUnionMembers
 {
-    // Before Uninitialized: static fields are initialized in this order, and that error reads it.
-    private static readonly IReadOnlyDictionary<string, object?> _noDetails = new Dictionary<string, object?>();
-
     // The error of default(Result): a result nobody assigned must never read as a success.
     internal static readonly Error Uninitialized =
         new FailureError("RESULT.UNINITIALIZED", "The result was never assigned (default value).");
 
     /// <summary>Data for the client, next to the code and the description. Added by <see cref="With"/>.</summary>
-    public IReadOnlyDictionary<string, object?> Details { get; private init; } = _noDetails;
+    public IReadOnlyDictionary<string, object?> Details { get; private init; } = ReadOnlyDictionary<string, object?>.Empty;
 
     /// <summary>
     /// What the client gets instead of this error; by default this error itself. When the public error has a public error too, the client gets
@@ -53,11 +51,11 @@ public closed record Error(string Code, string Description) : IResult, IEndpoint
     }
 
     /// <summary>Adds data for the client. The response carries it under this name.</summary>
-    /// <exception cref="ArgumentException">The problem response has a member of that name, for example <c>status</c>.</exception>
+    /// <exception cref="ArgumentException">The problem response has a member of that name in any case, for example <c>status</c> or <c>Status</c>.</exception>
     /// <example><code>return Error.RateLimited("ORDER.QUOTA", "Too many pieces.").With("limit", 10);</code></example>
     public Error With(string name, object? value) => ProblemResponse.IsMember(name)
         ? throw new ArgumentException($"'{name}' is a member of the problem response. Use another name.", nameof(name))
-        : this with { Details = new Dictionary<string, object?>(Details, StringComparer.Ordinal) { [name] = value } };
+        : this with { Details = new Dictionary<string, object?>(Details, StringComparer.Ordinal) { [name] = value }.AsReadOnly() };
 
     /// <summary>The input is wrong: 400.</summary>
     public static Error Invalid(string code, string description) => new InvalidError(code, description);
@@ -79,7 +77,7 @@ public closed record Error(string Code, string Description) : IResult, IEndpoint
     // The data of the first one wins, as its other properties would.
     internal static Error Merge(IReadOnlyCollection<InvalidError> errors) => Validation(errors.SelectMany(e => e.Fields)) with
     {
-        Details = errors.SelectMany(e => e.Details).DistinctBy(d => d.Key).ToDictionary(StringComparer.Ordinal),
+        Details = errors.SelectMany(e => e.Details).DistinctBy(d => d.Key).ToDictionary(StringComparer.Ordinal).AsReadOnly(),
     };
 
     /// <summary>The input is well-formed but breaks a rule: 422.</summary>

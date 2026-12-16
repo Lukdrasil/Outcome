@@ -38,6 +38,19 @@ public sealed class OpenApiTests
         Assert.Equal(["204", "400", "default"], responses.EnumerateObject().Select(p => p.Name).Order());
     }
 
+    // The first error announced at a status decided its body, so the fields of a validation error went missing.
+    [Fact]
+    public async Task OpenApi_announces_the_fields_when_a_validation_error_shares_its_status()
+    {
+        var answer = await Send(app => app.MapGroup("").WithErrorMapping(o => o.MapStatus<ConflictError>(400))
+            .MapGet("/x", Result () => Result.Success()).ProducesError<ConflictError>().ProducesError<InvalidError>().ProducesError<LockedError>(),
+            "/openapi/v1.json");
+
+        JsonElement responses = Json(answer.Body).GetProperty("paths").GetProperty("/x").GetProperty("get").GetProperty("responses");
+        Assert.Equal(["204", "400", "default"], responses.EnumerateObject().Select(p => p.Name).Order());
+        Assert.Equal("#/components/schemas/HttpValidationProblemDetails", ProblemSchema(responses, "400"));
+    }
+
     [Fact]
     public async Task OpenApi_describes_the_value_not_the_result()
     {

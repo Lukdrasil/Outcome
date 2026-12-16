@@ -1,3 +1,5 @@
+using System.ComponentModel;
+
 namespace Lukdrasil.Outcome;
 
 /// <summary>Turns a value that may be missing into a result.</summary>
@@ -27,5 +29,13 @@ public static class NullableResultExtensions
     {
         /// <inheritdoc cref="ToResultAsync{T}(Task{T}, Error)"/>
         public async Task<Result<T>> ToResultAsync(Error error) => (await task.ConfigureAwait(false)).ToResult(error);
+    }
+
+    extension<T>(Task<T> task)
+    {
+        /// <summary>A task is never missing: this would always be a success. Use <c>ToResultAsync</c>.</summary>
+        [Obsolete("The task itself would become the value. Use ToResultAsync.", error: true)]
+        [EditorBrowsable(EditorBrowsableState.Never)]
+        public Result<Task<T>> ToResult(Error error) => throw new NotSupportedException();
     }
 }

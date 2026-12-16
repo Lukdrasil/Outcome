@@ -84,6 +84,19 @@ public sealed class PublicErrorTests
         Assert.DoesNotContain(answer.Log.Lines, l => l.Contains("USER.NOT_FOUND", StringComparison.Ordinal));
     }
 
+    // Our own failure was logged at Information when it hid behind a 404, and not at all when a handler answered it.
+    [Fact]
+    public async Task Our_own_failure_is_logged_as_an_error_however_it_is_answered()
+    {
+        var hidden = await Get(Result () => new StepFailed(UserNotFound));
+        var handled = await Get(Result () => Error.Failure("DB.DOWN", "db01 refused"), o => o.OnError<FailureError>(_ => TypedResults.StatusCode(503)));
+
+        Assert.Equal(HttpStatusCode.NotFound, hidden.Status);
+        Assert.Contains(hidden.Log.Lines, l => l.StartsWith("Error: Answered 404 for error USER.NOT_FOUND", StringComparison.Ordinal));
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, handled.Status);
+        Assert.Contains("Error: A handler answered error DB.DOWN: FailureError { Code = DB.DOWN, Description = db01 refused }", handled.Log.Lines);
+    }
+
     [Fact]
     public async Task A_public_error_that_hides_itself_stays_hidden()
     {

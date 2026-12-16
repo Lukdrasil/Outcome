@@ -1,3 +1,5 @@
+using System.Runtime.CompilerServices;
+
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -10,6 +12,9 @@ internal static partial class HttpAnswer
 {
     // Marks the request while the answer of a handler is written.
     private static readonly object _answeredByHandler = new();
+
+    // One per application, as each has its own factory.
+    private static readonly ConditionalWeakTable<ILoggerFactory, ILogger> _loggers = [];
 
     public static Task WriteValueAsync<T>(T value, HttpContext httpContext)
     {
@@ -32,7 +37,7 @@ internal static partial class HttpAnswer
             case ErrorAnswer.Handled handled:
                 if (handled.LogLevel is { } level)
                 {
-                    LogHidden(Logger(httpContext), level, error.Code, error);
+                    LogHandled(Logger(httpContext), level, error.Code, error);
                 }
 
                 httpContext.Items[_answeredByHandler] = null;
@@ -53,12 +58,12 @@ internal static partial class HttpAnswer
         }
     }
 
-    private static ILogger Logger(HttpContext httpContext) =>
-        httpContext.RequestServices.GetRequiredService<ILoggerFactory>().CreateLogger("Lukdrasil.Outcome");
+    private static ILogger Logger(HttpContext httpContext) => _loggers.GetValue(
+        httpContext.RequestServices.GetRequiredService<ILoggerFactory>(), static factory => factory.CreateLogger("Lukdrasil.Outcome"));
 
     [LoggerMessage(Message = "Answered {StatusCode} for error {ErrorCode}: {Error}")]
     private static partial void LogAnswer(ILogger logger, LogLevel level, int statusCode, string errorCode, Error error);
 
-    [LoggerMessage(Message = "A handler answered the public error of {ErrorCode}: {Error}")]
-    private static partial void LogHidden(ILogger logger, LogLevel level, string errorCode, Error error);
+    [LoggerMessage(Message = "A handler answered error {ErrorCode}: {Error}")]
+    private static partial void LogHandled(ILogger logger, LogLevel level, string errorCode, Error error);
 }

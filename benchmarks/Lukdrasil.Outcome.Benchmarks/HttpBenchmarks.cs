@@ -14,12 +14,15 @@ public class HttpBenchmarks
     private readonly IResult _userNotFound = (Result<User>)new UserNotFound(1);
     private readonly IResult _validation = (Result<User>)Error.Validation(
         [new("name", "Required.", "NAME.REQUIRED"), new("name", "Too short."), new("age", "Must be positive.")]);
+    private readonly IResult _validationWithoutCodes = (Result<User>)Error.Validation(
+        [new("name", "Required."), new("name", "Too short."), new("age", "Must be positive.")]);
     private readonly IResult _hidden = (Result<User>)new OtherTenant("acme");
     private readonly IResult _failure = (Result<User>)Error.Failure("DB.DOWN", "db01.internal refused");
 
     private HttpContext _plain = null!;
     private HttpContext _inGroups = null!;
     private HttpContext _handled = null!;
+    private HttpContext _outsideEndpoint = null!;
 
     [GlobalSetup]
     public void Setup()
@@ -34,6 +37,8 @@ public class HttpBenchmarks
             new ErrorMappingOptions().MapStatus<InvalidError>(422).OnError<RateLimitError>(_ => null),
             new ErrorMappingOptions().MapStatus<NotFoundError>(404).CustomizeProblem<NotFoundError>((_, p) => p.Extensions["help"] = "/help"));
         _handled = Context(provider, new ErrorMappingOptions().OnError<NotFoundError>(_ => TypedResults.NotFound()));
+        _outsideEndpoint = Context(provider);
+        _outsideEndpoint.SetEndpoint(null);
     }
 
     [Benchmark(Baseline = true)]
@@ -52,7 +57,13 @@ public class HttpBenchmarks
     public Task NotFoundHandled() => _notFound.ExecuteAsync(_handled);
 
     [Benchmark]
+    public Task NotFoundOutsideEndpoint() => _notFound.ExecuteAsync(_outsideEndpoint);
+
+    [Benchmark]
     public Task Validation() => _validation.ExecuteAsync(_plain);
+
+    [Benchmark]
+    public Task ValidationWithoutCodes() => _validationWithoutCodes.ExecuteAsync(_plain);
 
     [Benchmark]
     public Task PublicError() => _hidden.ExecuteAsync(_plain);

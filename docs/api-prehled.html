@@ -65,6 +65,7 @@ svg{display:block;width:100%;height:auto;margin-bottom:8px}path.ok,path.bad,path
 <div class="op"><svg viewBox="0 0 200 54" role="img" aria-label="Match"><path class="ok" d="M4 14H60C84 14 80 28 104 28"/><path class="bad" d="M4 42H60C84 42 80 28 104 28"/><path class="neu" d="M104 28H196"/><circle class="node nneu" cx="104" cy="28" r="9"/></svg><b>Match</b><p>Z obou kolejí udělá jednu hodnotu.</p><code>result.Match(o =&gt; …, e =&gt; …)</code></div>
 </div>
 <p class="dim">Pro asynchronní kroky mají metody příponu <code>Async</code>. Celý řetěz pak stačí počkat jedním <code>await</code>.</p>
+<p class="dim">Další kroky: <code>Tap</code> spustí akci s hodnotou, asynchronní přes <code>TapAsync</code> (<code>Tap(async …)</code> se nepřeloží). <code>TapError</code> vidí chybu, <code>WithoutValue</code> zahodí hodnotu, <code>Ensure(check)</code> selže s chybou kontroly, která vrací <code>Result</code>, a <code>Result.Combine(kolekce)</code> spojí kolekci výsledků. Čtení: <code>IsFailure(out var error)</code> pro brzký návrat, <code>ToResult(chyba)</code> z hodnoty, která může chybět. Každý krok včetně <code>MatchAsync</code> má <code>Result&lt;T&gt;</code>, <code>Result</code> i jejich <code>Task</code>.</p>
 
 <h2>Osm druhů chyb</h2>
 <p>Druh určuje HTTP status. Pod čarou je přesnější varianta téhož druhu.</p>
