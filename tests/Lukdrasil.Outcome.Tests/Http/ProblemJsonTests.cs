@@ -45,6 +45,7 @@ public sealed class ProblemJsonTests
     [InlineData("members reordered", false)]
     [InlineData("another maximum depth", false)]
     [InlineData("the default maximum depth stated", true)]
+    [InlineData("a source-generated context", true)]
     public async Task The_problem_is_written_as_ASP_NET_writes_it(string settings, bool byTheLibrary)
     {
         Action<HttpJsonOptions> json = o =>
@@ -124,6 +125,9 @@ public sealed class ProblemJsonTests
                     break;
                 case "the default maximum depth stated":
                     options.MaxDepth = 64;
+                    break;
+                case "a source-generated context":
+                    options.TypeInfoResolverChain.Insert(0, ProblemJson.Default);
                     break;
             }
         };
@@ -357,3 +361,8 @@ public sealed class ProblemJsonTests
         public ValueTask<bool> TryWriteAsync(ProblemDetailsContext context) => ValueTask.FromResult(false);
     }
 }
+
+// Declares the problems as the native AOT sample's context does.
+[JsonSerializable(typeof(ProblemDetails))]
+[JsonSerializable(typeof(HttpValidationProblemDetails))]
+internal sealed partial class ProblemJson : JsonSerializerContext;
