@@ -134,7 +134,7 @@ public closed record Error(string Code, string Description) : IResult, IEndpoint
 
     Task IResult.ExecuteAsync(HttpContext httpContext) => HttpAnswer.WriteErrorAsync(this, httpContext);
 
-    static void IEndpointMetadataProvider.PopulateMetadata(MethodInfo method, EndpointBuilder builder) => HttpAnswer.DescribeProblem(builder);
+    static void IEndpointMetadataProvider.PopulateMetadata(MethodInfo method, EndpointBuilder builder) => EndpointDescription.DescribeProblem(builder);
 
     object? IUnionMembers.Value => this;
 

@@ -160,7 +160,7 @@ public readonly record struct Result : IResult, IEndpointMetadataProvider, Resul
         _isSuccess ? HttpAnswer.WriteValueAsync(default(Unit), httpContext) : HttpAnswer.WriteErrorAsync(ErrorOrDefault, httpContext);
 
     static void IEndpointMetadataProvider.PopulateMetadata(MethodInfo method, EndpointBuilder builder) =>
-        HttpAnswer.Describe<Unit>(method, builder);
+        EndpointDescription.Describe<Unit>(method, builder);
 
     object? IUnionMembers.Value => _isSuccess ? default(Unit) : ErrorOrDefault;
 

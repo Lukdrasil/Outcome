@@ -21,7 +21,7 @@ internal static class ProblemResponse
     /// <summary>What we say about our own failure may name hosts, paths or tables. It belongs to the log.</summary>
     public static bool IsSecret(int status) => status >= StatusCodes.Status500InternalServerError;
 
-    public static ProblemDetails Create(AnsweredError answered, int status, ErrorMapping mapping)
+    public static ProblemDetails Create(AnsweredError answered, int status, Action<ProblemDetails> customize)
     {
         Error error = answered.Public;
         ProblemDetails problem = !IsSecret(status) && error is InvalidError { Fields.Count: > 0 } invalid ? WithFields(invalid) : new ProblemDetails();
@@ -39,7 +39,7 @@ internal static class ProblemResponse
             error.WriteTo(problem);
         }
 
-        mapping.Customize(answered, problem);
+        customize(problem);
         Check(problem, status, ownNames, answered.Original);
         return problem;
     }

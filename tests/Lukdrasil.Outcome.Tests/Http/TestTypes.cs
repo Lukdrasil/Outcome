@@ -1,0 +1,69 @@
+using System.Text.Json.Serialization;
+
+using Microsoft.AspNetCore.Mvc;
+
+namespace Lukdrasil.Outcome.Tests;
+
+public sealed record User(int Id, string Name);
+
+public sealed record QuotaExceeded(int Limit) : RateLimitError("QUOTA.EXCEEDED", $"At most {Limit}.");
+
+[ErrorStatus(410)]
+public record Discontinued(string Replacement) : NotFoundError("PRODUCT.DISCONTINUED", "No longer sold.")
+{
+    protected override void WriteTo(ProblemDetails problem) => problem.Extensions["replacement"] = Replacement;
+}
+
+public sealed record Recalled() : Discontinued("none");
+
+[ErrorStatus(502)]
+public sealed record BankDown(string Host) : UnavailableError("BANK.DOWN", "d")
+{
+    protected override void WriteTo(ProblemDetails problem) => problem.Extensions["host"] = Host;
+}
+
+public sealed record OtherTenant(string Tenant) : ForbiddenError("ORDER.OTHER_TENANT", $"Belongs to {Tenant}.")
+{
+    protected override Error PublicError => Error.NotFound("ORDER.NOT_FOUND", "No such order.");
+}
+
+// Its public error is of the same type, so it has a public error as well.
+public sealed record Reworded(string Secret) : ConflictError("C", Secret)
+{
+    protected override Error PublicError => this with { Description = "Public.", Secret = "" };
+}
+
+public sealed record StepFailed(Error Cause) : FailureError(Cause.Code, Cause.Description)
+{
+    protected override Error PublicError => Cause;
+}
+
+public sealed record Endless(int Number) : ConflictError("C", "endless secret")
+{
+    protected override Error PublicError => new Endless(Number + 1);
+}
+
+public sealed record WritesStatus() : ConflictError("C", "d")
+{
+    protected override void WriteTo(ProblemDetails problem) => problem.Status = 418;
+}
+
+public sealed record HiddenInput() : InvalidError("INPUT.HIDDEN", "d")
+{
+    protected override Error PublicError => Error.NotFound("ORDER.NOT_FOUND", "No such order.");
+}
+
+[JsonPolymorphic, JsonDerivedType(typeof(Circle), "circle")]
+public abstract record Shape;
+
+public sealed record Circle(int Radius) : Shape;
+
+public sealed class UsersController : ControllerBase
+{
+    [HttpGet("/mvc/{id:int}")]
+    public Result<User> Find(int id) =>
+        id > 0 ? new User(id, "Ada") : Error.NotFound("USER.NOT_FOUND", "No such user.");
+
+    [HttpGet("/mvc/error")]
+    public Error Fail() => Error.Conflict("C", "d");
+}

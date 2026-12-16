@@ -1,0 +1,51 @@
+using System.Text.Json;
+
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Http.HttpResults;
+using Microsoft.AspNetCore.Routing;
+
+using static Lukdrasil.Outcome.Tests.TestApp;
+
+namespace Lukdrasil.Outcome.Tests;
+
+public sealed class OpenApiTests
+{
+    [Fact]
+    public async Task OpenApi_lists_the_announced_errors_with_the_mapped_status()
+    {
+        var answer = await Send(app => app.MapGroup("").WithErrorMapping(o => o.MapStatus<InvalidError>(422)).ProducesError<NotFoundError>()
+            .MapGet("/x", Result () => Result.Success())
+                .ProducesError<InvalidError>().ProducesError<UnprocessableError>().ProducesError<QuotaExceeded>().ProducesError<Discontinued>(), "/openapi/v1.json");
+
+        JsonElement responses = Json(answer.Body).GetProperty("paths").GetProperty("/x").GetProperty("get").GetProperty("responses");
+        Assert.Equal(["204", "404", "410", "422", "429", "default"], responses.EnumerateObject().Select(p => p.Name).Order());
+        Assert.True(responses.GetProperty("422").GetProperty("content").TryGetProperty("application/problem+json", out _));
+    }
+
+    [Fact]
+    public async Task OpenApi_describes_the_value_not_the_result()
+    {
+        var answer = await Send(app =>
+        {
+            RouteGroupBuilder group = app.MapGroup("");
+            group.MapGet("/value", Task<Result<User>> () => Task.FromResult(Result.Success(new User(1, "Ada")))).ProducesProblem(404);
+            group.MapGet("/void", Result () => Result.Success());
+            group.MapGet("/created", Result<Created<User>> () => TypedResults.Created("/", new User(1, "Ada")));
+        }, "/openapi/v1.json");
+
+        JsonElement paths = Json(answer.Body).GetProperty("paths");
+        string[] Codes(string path) => [.. paths.GetProperty(path).GetProperty("get").GetProperty("responses").EnumerateObject().Select(p => p.Name).Order()];
+        string Schema(string path, string code) => paths.GetProperty(path).GetProperty("get").GetProperty("responses").GetProperty(code)
+            .GetProperty("content").GetProperty("application/json").GetProperty("schema").GetProperty("$ref").GetString()!;
+
+        Assert.Equal(["200", "404", "default"], Codes("/value"));
+        Assert.Equal("#/components/schemas/User", Schema("/value", "200"));
+        Assert.Equal(["204", "default"], Codes("/void"));
+        Assert.Equal(["201", "default"], Codes("/created"));
+        Assert.Equal("#/components/schemas/User", Schema("/created", "201"));
+        Assert.Equal("#/components/schemas/ProblemDetails", paths.GetProperty("/void").GetProperty("get").GetProperty("responses")
+            .GetProperty("default").GetProperty("content").GetProperty("application/json").GetProperty("schema").GetProperty("$ref").GetString());
+        Assert.DoesNotContain("Result", answer.Body, StringComparison.Ordinal);
+    }
+}
