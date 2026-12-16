@@ -78,6 +78,15 @@ public sealed class ProblemJsonTests
         }
     }
 
+    // The library fills the dictionary ASP.NET makes for a validation problem, so it must stay one the writer and a customizer expect.
+    [Fact]
+    public void A_validation_problem_starts_with_an_ordinal_dictionary_of_errors()
+    {
+        var errors = Assert.IsType<Dictionary<string, string[]>>(new HttpValidationProblemDetails().Errors);
+
+        Assert.Same(StringComparer.Ordinal, errors.Comparer);
+    }
+
     [Fact]
     public async Task A_problem_details_service_writes_the_problem()
     {

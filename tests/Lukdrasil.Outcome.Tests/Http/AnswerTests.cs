@@ -145,6 +145,40 @@ public sealed class AnswerTests
         Assert.Equal(status, Json(answer.Body).GetProperty("status").GetInt32());
     }
 
+    // The application's mapping serves every endpoint without one of its own, so many threads answer through it at once.
+    [Fact]
+    public async Task Many_threads_answer_different_errors_through_the_application_mapping()
+    {
+        IServiceProvider services = new ServiceCollection().AddLogging()
+            .Configure<ErrorMappingOptions>(o => o.MapStatus<QuotaExceeded>(402).MapStatus<ConflictError>(418))
+            .BuildServiceProvider();
+        (Error Error, int Status)[] cases =
+        [
+            (UserNotFound, 404), (Error.Conflict("C", "d"), 418), (Error.Invalid("C", "d"), 400), (new QuotaExceeded(1), 402),
+            (new OtherTenant("acme"), 404), (Error.Failure("C", "d"), 500),
+        ];
+
+        int[][] statuses = await Task.WhenAll(Enumerable.Range(0, 8).Select(thread => Task.Run(async () =>
+        {
+            int[] answered = new int[600];
+            for (int i = 0; i < answered.Length; i++)
+            {
+                Result result = cases[(i + thread) % cases.Length].Error;
+                DefaultHttpContext context = new() { RequestServices = services };
+                context.Response.Body = Stream.Null;
+                await ((IResult)result).ExecuteAsync(context);
+                answered[i] = context.Response.StatusCode;
+            }
+
+            return answered;
+        })));
+
+        for (int thread = 0; thread < statuses.Length; thread++)
+        {
+            Assert.Equal(statuses[thread].Select((_, i) => cases[(i + thread) % cases.Length].Status), statuses[thread]);
+        }
+    }
+
     [Fact]
     public async Task The_data_of_an_error_reaches_the_client_but_not_from_a_server_error()
     {

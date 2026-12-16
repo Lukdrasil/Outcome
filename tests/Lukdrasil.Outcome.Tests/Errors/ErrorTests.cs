@@ -130,6 +130,19 @@ public class ErrorTests
         Assert.Equal(new InvalidError("C", "d"), error);
     }
 
+    [Fact]
+    public void A_validation_error_keeps_its_fields_when_the_callers_list_changes()
+    {
+        List<FieldError> fields = [new("a", "m")];
+        InvalidError error = new("C", "d") { Fields = fields };
+
+        fields.Add(new("b", "m"));
+        fields[0] = new("c", "m");
+
+        Assert.Equal([new FieldError("a", "m")], error.Fields);
+        Assert.Equal(new InvalidError("C", "d") { Fields = [new("a", "m")] }, error);
+    }
+
     public sealed record Holder(Result<int> Count);
 
     [Fact]

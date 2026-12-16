@@ -44,11 +44,6 @@ internal sealed class ErrorMapping
     private readonly ConcurrentDictionary<Type, Ordered> _ordered = new(concurrencyLevel: 1, capacity: 4);
     private readonly Func<Type, Ordered> _order;
 
-    // An error is asked about several times while it is answered, and an endpoint mostly answers one type, or a hidden error and the
-    // one it shows.
-    private Ordered? _last;
-    private Ordered? _previous;
-
     private AnswerServices? _services;
 
     private ErrorMapping(ErrorMappingOptions? application, IReadOnlyList<ErrorMappingOptions> fromGroupToEndpoint)
@@ -99,45 +94,48 @@ internal sealed class ErrorMapping
 
     private static ErrorMappingOptions? Application(IServiceProvider services) => services.GetService<IOptions<ErrorMappingOptions>>()?.Value;
 
-    public int StatusOf(AnsweredError error)
+    /// <summary>The rules of the original error and of the public one, looked up once for the whole answer.</summary>
+    public (Ordered Original, Ordered Public) RulesOf(AnsweredError error)
+    {
+        Ordered original = Rules(error.Original.GetType());
+        return (original, error.Public.GetType() == original.ErrorType ? original : Rules(error.Public.GetType()));
+    }
+
+    public int StatusOf(AnsweredError error, (Ordered Original, Ordered Public) rules)
     {
         foreach (Error asked in error.OriginalFirst)
         {
-            if (Rules(asked.GetType()).OwnStatus is { } own)
+            if (Rules(asked, rules).OwnStatus is { } own)
             {
                 return own;
             }
         }
 
-        return Rules(error.Public.GetType()).KindStatus;
+        return rules.Public.KindStatus;
     }
 
-    public int StatusOf(Type errorType)
-    {
-        Ordered ordered = Rules(errorType);
-        return ordered.OwnStatus ?? ordered.KindStatus;
-    }
+    public int StatusOf(Type errorType) => Rules(errorType).Status;
 
     /// <summary>Whether a handler may answer the error.</summary>
-    public bool HasHandlers(AnsweredError error)
+    public bool HasHandlers(AnsweredError error, (Ordered Original, Ordered Public) rules)
     {
         foreach (Error asked in error.OriginalFirst)
         {
-            if (Rules(asked.GetType()).Handlers.Own.Length > 0)
+            if (Rules(asked, rules).Handlers.Own.Length > 0)
             {
                 return true;
             }
         }
 
-        return Rules(error.Public.GetType()).Handlers.Kind.Length > 0;
+        return rules.Public.Handlers.Kind.Length > 0;
     }
 
     /// <summary>The response of the strongest handler that has one.</summary>
-    public IResult? Handle(AnsweredError error, HttpContext httpContext)
+    public IResult? Handle(AnsweredError error, (Ordered Original, Ordered Public) rules, HttpContext httpContext)
     {
         foreach (Error asked in error.OriginalFirst)
         {
-            foreach (Func<Error, HttpContext, IResult?> handler in Rules(asked.GetType()).Handlers.Own)
+            foreach (Func<Error, HttpContext, IResult?> handler in Rules(asked, rules).Handlers.Own)
             {
                 if (handler(asked, httpContext) is { } answer)
                 {
@@ -147,7 +145,7 @@ internal sealed class ErrorMapping
         }
 
         // A rule for a whole kind must not see what an error hides; only a rule for that very type knows about it.
-        foreach (Func<Error, HttpContext, IResult?> handler in Rules(error.Public.GetType()).Handlers.Kind)
+        foreach (Func<Error, HttpContext, IResult?> handler in rules.Public.Handlers.Kind)
         {
             if (handler(error.Public, httpContext) is { } answer)
             {
@@ -159,9 +157,9 @@ internal sealed class ErrorMapping
     }
 
     /// <summary>Makes every change of the problem. The strongest one is the last, so it has the last word.</summary>
-    public void Customize(AnsweredError error, ProblemDetails problem)
+    public void Customize(AnsweredError error, (Ordered Original, Ordered Public) rules, ProblemDetails problem)
     {
-        Action<Error, ProblemDetails>[] changes = Rules(error.Public.GetType()).Changes.Kind;
+        Action<Error, ProblemDetails>[] changes = rules.Public.Changes.Kind;
         for (int i = changes.Length - 1; i >= 0; i--)
         {
             changes[i](error.Public, problem);
@@ -170,7 +168,7 @@ internal sealed class ErrorMapping
         for (int e = error.OriginalFirst.Length - 1; e >= 0; e--)
         {
             Error asked = error.OriginalFirst[e];
-            changes = Rules(asked.GetType()).Changes.Own;
+            changes = Rules(asked, rules).Changes.Own;
             for (int i = changes.Length - 1; i >= 0; i--)
             {
                 changes[i](asked, problem);
@@ -178,29 +176,26 @@ internal sealed class ErrorMapping
         }
     }
 
-    private Ordered Rules(Type errorType)
+    private Ordered Rules(Type errorType) => _ordered.GetOrAdd(errorType, _order);
+
+    // The types between the original and the public error are rare, so they are looked up as they come.
+    private Ordered Rules(Error asked, (Ordered Original, Ordered Public) rules)
     {
-        if (_last is { } last && last.ErrorType == errorType)
-        {
-            return last;
-        }
-
-        if (_previous is { } previous && previous.ErrorType == errorType)
-        {
-            return previous;
-        }
-
-        _previous = _last;
-        return _last = _ordered.GetOrAdd(errorType, _order);
+        Type type = asked.GetType();
+        return type == rules.Original.ErrorType ? rules.Original : type == rules.Public.ErrorType ? rules.Public : Rules(type);
     }
 
     // The rules for one error type, strongest first, apart for the very type and for its kinds.
-    private sealed record Ordered(
+    public sealed record Ordered(
         Type ErrorType,
         int? OwnStatus,
         int KindStatus,
         (Func<Error, HttpContext, IResult?>[] Own, Func<Error, HttpContext, IResult?>[] Kind) Handlers,
-        (Action<Error, ProblemDetails>[] Own, Action<Error, ProblemDetails>[] Kind) Changes);
+        (Action<Error, ProblemDetails>[] Own, Action<Error, ProblemDetails>[] Kind) Changes)
+    {
+        /// <summary>The status of an error of this type that hides nothing.</summary>
+        public int Status => OwnStatus ?? KindStatus;
+    }
 
     private Ordered Order(Type errorType)
     {

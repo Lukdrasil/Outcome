@@ -26,7 +26,8 @@ internal static class ProblemResponse
     /// <summary>Whether an error of this type answers with its fields, when it has any.</summary>
     public static bool ListsFields(int status, Type errorType) => !IsSecret(status) && typeof(InvalidError).IsAssignableFrom(errorType);
 
-    public static ProblemDetails Create(AnsweredError answered, int status, ErrorMapping mapping)
+    public static ProblemDetails Create(
+        AnsweredError answered, int status, ErrorMapping mapping, (ErrorMapping.Ordered Original, ErrorMapping.Ordered Public) rules)
     {
         Error error = answered.Public;
         Dictionary<string, string?[]>? codes = null;
@@ -49,7 +50,7 @@ internal static class ProblemResponse
             error.WriteTo(problem);
         }
 
-        mapping.Customize(answered, problem);
+        mapping.Customize(answered, rules, problem);
         Check(problem, status, answered.Original);
 
         // After the check, which takes every member in the data for a mistake.
@@ -99,8 +100,8 @@ internal static class ProblemResponse
     // and without any code there is nothing to build.
     private static HttpValidationProblemDetails WithFields(InvalidError error, out Dictionary<string, string?[]>? codes)
     {
-        // The comparer ASP.NET gives the errors.
-        Dictionary<string, string[]> errors = new(StringComparer.Ordinal);
+        HttpValidationProblemDetails problem = new();
+        Dictionary<string, string[]> errors = (Dictionary<string, string[]>)problem.Errors;
         ReadOnlySpan<FieldError> fields = error.FieldSpan;
         codes = null;
         foreach (FieldError field in fields)
@@ -112,7 +113,6 @@ internal static class ProblemResponse
             }
         }
 
-        HttpValidationProblemDetails problem = new() { Errors = errors };
         if (codes is null)
         {
             return problem;
