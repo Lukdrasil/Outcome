@@ -21,7 +21,12 @@ public sealed class OpenApiTests
         JsonElement responses = Json(answer.Body).GetProperty("paths").GetProperty("/x").GetProperty("get").GetProperty("responses");
         Assert.Equal(["204", "404", "410", "422", "429", "default"], responses.EnumerateObject().Select(p => p.Name).Order());
         Assert.True(responses.GetProperty("422").GetProperty("content").TryGetProperty("application/problem+json", out _));
+        Assert.Equal("#/components/schemas/HttpValidationProblemDetails", ProblemSchema(responses, "422"));
+        Assert.Equal("#/components/schemas/ProblemDetails", ProblemSchema(responses, "404"));
     }
+
+    private static string? ProblemSchema(JsonElement responses, string status) => responses.GetProperty(status).GetProperty("content")
+        .GetProperty("application/problem+json").GetProperty("schema").GetProperty("$ref").GetString();
 
     [Fact]
     public async Task OpenApi_announces_a_built_in_sub_case_with_the_status_of_its_kind()

@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Serialization;
 
 using Microsoft.AspNetCore.Http;
 
@@ -77,6 +78,7 @@ public class ErrorTests
 
         Assert.Equal(json, JsonSerializer.Serialize(error));
         Assert.Equal(json, JsonSerializer.Serialize((DoorLocked)error));
+        Assert.Equal(json, JsonSerializer.Serialize(error, ErrorJson.Default.Error));
         Assert.Equal($$"""{"Reason":{{json}}}""", JsonSerializer.Serialize(new { Reason = error }));
         Assert.Equal("Ada", JsonSerializer.Deserialize<DoorLocked>(json)!.Owner);
         Assert.Contains("derived", Assert.Throws<NotSupportedException>(() => JsonSerializer.Deserialize<Error>(json)).Message, StringComparison.Ordinal);
@@ -100,3 +102,9 @@ public class ErrorTests
     public void Validation_error_needs_a_field() =>
         Assert.Throws<ArgumentException>(() => Error.Validation([]));
 }
+
+// Metadata without reflection, as under native AOT.
+[JsonSerializable(typeof(Error))]
+[JsonSerializable(typeof(ErrorTests.DoorLocked))]
+[JsonSerializable(typeof(int))]
+internal sealed partial class ErrorJson : JsonSerializerContext;

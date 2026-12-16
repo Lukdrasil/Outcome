@@ -1,9 +1,16 @@
+using System.Diagnostics.CodeAnalysis;
 using System.Reflection;
+using System.Runtime.CompilerServices;
+using System.Text.Json;
 
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.Metadata;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
+
+using HttpJsonOptions = Microsoft.AspNetCore.Http.Json.JsonOptions;
 
 namespace Lukdrasil.Outcome;
 
@@ -22,7 +29,7 @@ internal static class EndpointDescription
         }
         else if (typeof(IEndpointMetadataProvider).IsAssignableFrom(typeof(T)) && !typeof(T).IsInterface)
         {
-            _populate.MakeGenericMethod(typeof(T)).Invoke(null, [method, endpoint]);
+            PopulateFrom(typeof(T), method, endpoint);
         }
         else if (!typeof(IResult).IsAssignableFrom(typeof(T)))
         {
@@ -34,8 +41,18 @@ internal static class EndpointDescription
 
     /// <summary>Says to OpenAPI that any response not listed is a problem.</summary>
     // It shows as application/json: ASP.NET would add a content type given here to the success response as well.
-    public static void DescribeProblem(EndpointBuilder endpoint) =>
+    public static void DescribeProblem(EndpointBuilder endpoint)
+    {
+        // Without reflection, as under native AOT, every error would answer 500: fail when the endpoints are built instead.
+        if (!JsonSerializer.IsReflectionEnabledByDefault &&
+            endpoint.ApplicationServices.GetService<IOptions<HttpJsonOptions>>()?.Value.SerializerOptions.TryGetTypeInfo(typeof(ProblemDetails), out _) == false)
+        {
+            throw new InvalidOperationException(
+                $"The JSON options cannot write {nameof(ProblemDetails)}, so errors cannot be answered. Call builder.Services.AddProblemDetails().");
+        }
+
         endpoint.Metadata.Add(new ProducesDefaultResponseTypeAttribute(typeof(ProblemDetails)));
+    }
 
     /// <summary>Announces the status of an error to OpenAPI, after the mapping of the groups and the application is known.</summary>
     public static void DescribeError(Type errorType, EndpointBuilder endpoint)
@@ -44,7 +61,21 @@ internal static class EndpointDescription
         // Two errors can share a status.
         if (!endpoint.Metadata.OfType<IProducesResponseTypeMetadata>().Any(m => m.StatusCode == status))
         {
-            endpoint.Metadata.Add(new ProducesResponseTypeMetadata(status, typeof(ProblemDetails), ["application/problem+json"]));
+            Type body = !ProblemResponse.IsSecret(status) && typeof(InvalidError).IsAssignableFrom(errorType)
+                ? typeof(HttpValidationProblemDetails)
+                : typeof(ProblemDetails);
+            endpoint.Metadata.Add(new ProducesResponseTypeMetadata(status, body, ["application/problem+json"]));
+        }
+    }
+
+    // Native AOT has the shared code of Populate for every class, such as the TypedResults. Code for a struct is only made at run time.
+    [UnconditionalSuppressMessage("Trimming", "IL2060", Justification = "Populate puts no requirements on its type argument.")]
+    [UnconditionalSuppressMessage("AOT", "IL3050", Justification = "A struct is only taken when dynamic code is supported.")]
+    private static void PopulateFrom(Type type, MethodInfo method, EndpointBuilder endpoint)
+    {
+        if (!type.IsValueType || RuntimeFeature.IsDynamicCodeSupported)
+        {
+            _populate.MakeGenericMethod(type).Invoke(null, [method, endpoint]);
         }
     }
 

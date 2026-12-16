@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using System.Diagnostics.CodeAnalysis;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Text.Json.Serialization;
@@ -79,6 +80,24 @@ public readonly record struct Result : IResult, IEndpointMetadataProvider, Resul
         };
     }
 
+    /// <inheritdoc cref="Combine(ReadOnlySpan{Result})"/>
+    public static Result Combine(IEnumerable<Result> results)
+    {
+        ReadOnlySpan<Result> all = [.. results];
+        return Combine(all);
+    }
+
+    /// <summary>
+    /// Makes a list of the values of successes. Reports the field errors of all the results at once; any other error wins over them, the first
+    /// one first.
+    /// </summary>
+    /// <example><code>Result.Combine(request.Lines.Select(Line.Create))</code></example>
+    public static Result<IReadOnlyList<T>> Combine<T>(IEnumerable<Result<T>> results)
+    {
+        Result<T>[] all = [.. results];
+        return Combine(all.Select(result => result.WithoutValue())).Map<IReadOnlyList<T>>(() => Array.ConvertAll(all, result => result.Value));
+    }
+
     /// <summary>
     /// Makes one value from the values of successes. Reports the field errors of all the results at once; any other error wins over them,
     /// the first one first.
@@ -109,6 +128,24 @@ public readonly record struct Result : IResult, IEndpointMetadataProvider, Resul
     /// <summary>Converts to the generic form.</summary>
     public static implicit operator Result<Unit>(Result result) => result.Bind(() => Result<Unit>.Success(default));
 
+    /// <summary>
+    /// Whether this result is the failure with this error. <see langword="null"/> stands for the default value, a failure nobody created.
+    /// </summary>
+    // Code generated for endpoints (the Request Delegate Generator of Native AOT) checks result == null. Without this operator null would
+    // become an Error and the conversion would throw.
+    public static bool operator ==(Result result, Error? error) => error is null ? result.Equals(default(Result)) : result.Equals(Failure(error));
+
+    /// <inheritdoc cref="op_Equality(Result, Error?)"/>
+    public static bool operator !=(Result result, Error? error) => !(result == error);
+
+    /// <summary>Gets the error of a failure.</summary>
+    /// <example><code>if (step.IsFailure(out var error)) return error;</code></example>
+    public bool IsFailure([NotNullWhen(true)] out Error? error)
+    {
+        error = _isSuccess ? null : ErrorOrDefault;
+        return !_isSuccess;
+    }
+
     /// <summary>Returns the result of the matching function.</summary>
     public TOut Match<TOut>(Func<TOut> onSuccess, Func<Error, TOut> onFailure) =>
         _isSuccess ? onSuccess() : onFailure(ErrorOrDefault);
@@ -126,8 +163,37 @@ public readonly record struct Result : IResult, IEndpointMetadataProvider, Resul
     public async Task<Result<TOut>> BindAsync<TOut>(Func<Task<Result<TOut>>> next) =>
         _isSuccess ? await next().ConfigureAwait(false) : ErrorOrDefault;
 
+    /// <summary>Makes a value after a success; a failure is passed on.</summary>
+    /// <example><code>check.Map(() => order)</code></example>
+    public Result<TOut> Map<TOut>(Func<TOut> map) => _isSuccess ? Result<TOut>.Success(map()) : ErrorOrDefault;
+
     /// <summary>Changes the error of a failure; a success is passed on.</summary>
     public Result MapError(Func<Error, Error> map) => _isSuccess ? this : Failure(map(ErrorOrDefault));
+
+    /// <summary>Fails with the error when the condition does not hold; a failure is passed on.</summary>
+    public Result Ensure(Func<bool> condition, Error error) => !_isSuccess || condition() ? this : Failure(error);
+
+    /// <summary>Runs the action after a success, for logging and the like; the result is passed on.</summary>
+    public Result Tap(Action action)
+    {
+        if (_isSuccess)
+        {
+            action();
+        }
+
+        return this;
+    }
+
+    /// <summary>Runs the action with the error of a failure, for logging and the like; the result is passed on.</summary>
+    public Result TapError(Action<Error> action)
+    {
+        if (!_isSuccess)
+        {
+            action(ErrorOrDefault);
+        }
+
+        return this;
+    }
 
     /// <summary>The <c>select</c> of a query expression.</summary>
     [EditorBrowsable(EditorBrowsableState.Never)]

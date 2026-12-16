@@ -17,12 +17,12 @@ public sealed class ErrorMappingOptions
     internal List<Rule<Action<Error, ProblemDetails>>> ProblemChanges { get; } = [];
 
     /// <summary>
-    /// Answers errors of type <typeparamref name="TError"/>, and types derived from it, with this status code.
+    /// Answers errors of type <typeparamref name="TError"/>, and types derived from it, with this status code, 400 to 599.
     /// On one level the most derived type wins.
     /// </summary>
     public ErrorMappingOptions MapStatus<TError>(int statusCode) where TError : Error
     {
-        Statuses.Add(new(typeof(TError), statusCode));
+        Statuses.Add(new(typeof(TError), ErrorStatusAttribute.Checked(statusCode)));
         return this;
     }
 

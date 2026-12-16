@@ -26,6 +26,16 @@ public static class ResultTaskExtensions
         /// <inheritdoc cref="Result.MapError"/>
         public async Task<Result> MapErrorAsync(Func<Error, Error> map) => (await task.ConfigureAwait(false)).MapError(map);
 
+        /// <inheritdoc cref="Result.Match"/>
+        public async Task<TOut> MatchAsync<TOut>(Func<TOut> onSuccess, Func<Error, TOut> onFailure) =>
+            (await task.ConfigureAwait(false)).Match(onSuccess, onFailure);
+
+        /// <inheritdoc cref="Result.Tap"/>
+        public async Task<Result> TapAsync(Action action) => (await task.ConfigureAwait(false)).Tap(action);
+
+        /// <inheritdoc cref="Result.TapError"/>
+        public async Task<Result> TapErrorAsync(Action<Error> action) => (await task.ConfigureAwait(false)).TapError(action);
+
         /// <summary>The <c>select</c> of a query expression.</summary>
         [EditorBrowsable(EditorBrowsableState.Never)]
         public async Task<Result<TOut>> Select<TOut>(Func<Unit, TOut> select) => (await task.ConfigureAwait(false)).Select(select);
@@ -85,7 +95,47 @@ public static class ResultTaskExtensions
         public async Task<Result<T>> EnsureAsync(Func<T, bool> condition, Func<T, Error> error) =>
             (await task.ConfigureAwait(false)).Ensure(condition, error);
 
-        /// <inheritdoc cref="Result{T}.CreatedAt"/>
+        /// <inheritdoc cref="Result{T}.EnsureAsync(Func{T, Task{bool}}, Error)"/>
+        public async Task<Result<T>> EnsureAsync(Func<T, Task<bool>> condition, Error error) =>
+            await (await task.ConfigureAwait(false)).EnsureAsync(condition, error).ConfigureAwait(false);
+
+        /// <inheritdoc cref="Result{T}.EnsureAsync(Func{T, Task{bool}}, Func{T, Error})"/>
+        public async Task<Result<T>> EnsureAsync(Func<T, Task<bool>> condition, Func<T, Error> error) =>
+            await (await task.ConfigureAwait(false)).EnsureAsync(condition, error).ConfigureAwait(false);
+
+        /// <inheritdoc cref="Result{T}.Ensure(Func{T, Result})"/>
+        public async Task<Result<T>> EnsureAsync(Func<T, Result> check) => (await task.ConfigureAwait(false)).Ensure(check);
+
+        /// <inheritdoc cref="Result{T}.EnsureAsync(Func{T, Task{Result}})"/>
+        public async Task<Result<T>> EnsureAsync(Func<T, Task<Result>> check) =>
+            await (await task.ConfigureAwait(false)).EnsureAsync(check).ConfigureAwait(false);
+
+        /// <inheritdoc cref="Result{T}.Match"/>
+        public async Task<TOut> MatchAsync<TOut>(Func<T, TOut> onSuccess, Func<Error, TOut> onFailure) =>
+            (await task.ConfigureAwait(false)).Match(onSuccess, onFailure);
+
+        /// <inheritdoc cref="Result{T}.Tap"/>
+        public async Task<Result<T>> TapAsync(Action<T> action) => (await task.ConfigureAwait(false)).Tap(action);
+
+        /// <summary>Runs the asynchronous action with the value of a success, for logging, events and the like; the result is passed on.</summary>
+        public async Task<Result<T>> TapAsync(Func<T, Task> action)
+        {
+            Result<T> result = await task.ConfigureAwait(false);
+            if (result.TryGetValue(out T? value, out _))
+            {
+                await action(value).ConfigureAwait(false);
+            }
+
+            return result;
+        }
+
+        /// <inheritdoc cref="Result{T}.TapError"/>
+        public async Task<Result<T>> TapErrorAsync(Action<Error> action) => (await task.ConfigureAwait(false)).TapError(action);
+
+        /// <inheritdoc cref="Result{T}.WithoutValue"/>
+        public async Task<Result> WithoutValueAsync() => (await task.ConfigureAwait(false)).WithoutValue();
+
+        /// <inheritdoc cref="CreatedAtExtensions.CreatedAt{T}(Result{T}, Func{T, string})"/>
         public async Task<Result<Created<T>>> CreatedAtAsync(Func<T, string> address) =>
             (await task.ConfigureAwait(false)).CreatedAt(address);
 

@@ -207,4 +207,14 @@ public sealed class MappingTests
         Assert.Equal(HttpStatusCode.NotFound, (await Send(Map, "/group", application: Application)).Status);
         Assert.Equal(HttpStatusCode.Conflict, (await Send(Map, "/quota", application: Application)).Status);
     }
+
+    // A problem went out with 200, and 99 broke the response.
+    [Fact]
+    public void A_status_outside_400_to_599_is_rejected()
+    {
+        Assert.Throws<ArgumentOutOfRangeException>(() => new ErrorMappingOptions().MapStatus<NotFoundError>(200));
+        Assert.Throws<ArgumentOutOfRangeException>(() => new ErrorMappingOptions().MapStatus<NotFoundError>(600));
+        Assert.Throws<ArgumentOutOfRangeException>(() => new ErrorStatusAttribute(99));
+        Assert.Equal(599, new ErrorStatusAttribute(599).StatusCode);
+    }
 }

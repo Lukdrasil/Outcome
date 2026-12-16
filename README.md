@@ -65,8 +65,12 @@ string text = result switch
 };
 ```
 
-`if (result is Error error) return error;` works too, and it is the way to read a `Result` without a value. The name `error` then belongs to
-the whole method, so a second check needs another name. With `TryGetValue` you reuse it: `out error`.
+`if (result.IsFailure(out var error)) return error;` reads a `Result` without a value, or a `Result<T>` when only the error matters.
+`if (result is Error error) return error;` works too, but the name `error` then belongs to the whole method, so a second check needs another
+name. With `out` you reuse it: `out error`.
+
+A value that may be missing becomes a result with `ToResult`: `users.Find(id).ToResult(UserErrors.NotFound)`. `ToResultAsync` does the same
+for a task.
 
 ## Several steps
 
@@ -98,11 +102,14 @@ app.MapPost("/orders", (PlaceOrder request, OrderService service) =>
 | --- | --- |
 | `Map` | changes the value |
 | `Bind` | runs the next operation, which can fail |
-| `Ensure` | fails when the value does not meet a condition |
+| `Ensure` | fails when the value does not meet a condition, or with the error of a check that returns a `Result`; the value stays |
+| `Tap` | runs an action with the value, for logging and the like |
+| `WithoutValue` | drops the value |
 | `CreatedAt` | answers 201 with the address |
 
-`MapError` changes the error, and `Match` ends the chain. A step whose name ends with `Async` returns a task. It takes asynchronous work, or
-continues a `Task<Result<T>>`, so one `await` covers the whole chain.
+`MapError` changes the error, `TapError` sees it, and `Match` ends the chain. A step whose name ends with `Async` returns a task. It takes
+asynchronous work, or continues a `Task<Result<T>>`, so one `await` covers the whole chain, `MatchAsync` included. For a `ValueTask<Result<T>>`
+call `.AsTask()` first.
 
 ## Errors
 
@@ -119,7 +126,16 @@ continues a `Task<Result<T>>`, so one `await` covers the whole chain.
 | `UnavailableError` | 503 | `Error.Unavailable` | `UpstreamError` 502, `Error.Upstream` |
 | `FailureError` | 500 | `Error.Failure` | |
 
-For a 5xx the client gets the code only. The description goes to the log, because it may name hosts, paths or tables.
+The client gets a problem details body with the code as its `title`:
+
+```json
+{ "type": "https://tools.ietf.org/html/rfc9110#section-15.5.5", "title": "ORDER.NOT_FOUND", "status": 404, "detail": "No such order." }
+```
+
+`builder.Services.AddProblemDetails()` adds the `traceId`, and its customizations apply to these responses too.
+
+For a 5xx the client gets the code only. The description goes to the log, because it may name hosts, paths or tables. The log category is
+`Lukdrasil.Outcome`: a 4xx is logged at `Debug`, a 5xx at `Error`, and an error hidden behind a `PublicError` at `Information`.
 
 Data for the client goes next to the code. Like the description, it stays out of a 5xx response:
 
@@ -137,11 +153,18 @@ return Error.Validation("email", "Not an e-mail address.");
 // Makes one value from 2 to 4 results. The client gets the field errors of all of them at once.
 Result<User> user = Result.Combine(Name.Create(name), Email.Create(email), (name, email) => new User(name, email));
 
-// The same for results without a value.
+// The same for results without a value, and for a collection.
 Result valid = Result.Combine(CheckName(name), CheckEmail(email));
+Result<IReadOnlyList<Line>> lines = Result.Combine(request.Lines.Select(Line.Create));
+
+// A result without a value among results with one: WithoutValue() on the others, or a Result<Unit>.
+Result<Customer> customer = Result.Combine(Name.Create(name), (Result<Unit>)CheckAge(age), (name, _) => new Customer(name));
 
 // FluentValidation
-return Error.Validation(outcome.Errors.Select(e => new FieldError(e.PropertyName, e.ErrorMessage, e.ErrorCode)));
+if (!outcome.IsValid)
+{
+    return Error.Validation(outcome.Errors.Select(e => new FieldError(e.PropertyName, e.ErrorMessage, e.ErrorCode)));
+}
 ```
 
 A single error comes out of `Combine` as it went in. Among several, any other error goes before field errors, because then the fields do not
@@ -236,8 +259,22 @@ The library does not log an error that an `OnError` handler answered. It always 
 - The `default` response in OpenAPI is listed as `application/json`. The real one is `application/problem+json`, as ASP.NET Core does not let a
   library set it for that response only.
 - A failure that is not an error, such as a list of refused rows, does not fit a result. Use a union of your own: `union Import(Report, Refusals);`.
+- A handler lambda that returns an error on one path and a value on another needs its return type:
+  `async Task<Result<User>> (int id) => ...`. Without it C# reports CS1678, that the parameter should be an `HttpContext`.
 - A result inside another object does not serialize to JSON; serialize the value or the error. The JSON of an error is for messages and
   records of your own: it holds everything, also what a response leaves out.
+
+## Native AOT
+
+The package is trimming and AOT compatible. In a `PublishAot` application:
+
+- call `builder.Services.AddProblemDetails()`, which lets the JSON options write problem details. Without it the first request fails and
+  says so.
+- put the values your endpoints return, and the types of the data you add to problems with `With`, `WriteTo` or `CustomizeProblem`, in
+  your `JsonSerializerContext`. `string` and `int` need nothing, other types such as `double` or `DateTimeOffset` do.
+- serializing an error to JSON needs `Error` and its derived type in your context, for example `NotFoundError`.
+
+[samples/Aot](https://github.com/Lukdrasil/Outcome/tree/main/samples/Aot) is published with Native AOT.
 
 ## Migrating from Lukdrasil.Error, Lukdrasil.Result and Lukdrasil.Validation
 

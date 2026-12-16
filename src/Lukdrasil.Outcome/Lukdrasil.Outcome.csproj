@@ -1,6 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <Description>Result and Error types for .NET 11 as C# unions. Return a value or an error; a minimal API endpoint can return the same result, and it becomes the HTTP response.</Description>
+    <IsAotCompatible>true</IsAotCompatible>
     <PackageTags>result;error;union;validation;minimal-api;problem-details;openapi;aspnetcore</PackageTags>
   </PropertyGroup>
   <ItemGroup>
