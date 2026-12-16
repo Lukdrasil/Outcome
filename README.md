@@ -286,8 +286,11 @@ The library logs an error that an `OnError` handler answered only when the respo
 
 The package is trimming and AOT compatible. In a `PublishAot` application:
 
-- call `builder.Services.AddProblemDetails()`, which lets the JSON options write problem details. Without it the first request fails and
-  says so.
+- let the JSON options write problem details in one of two ways. Without either the first request fails and says so.
+  - call `builder.Services.AddProblemDetails()`. It adds the `traceId` and its customizations, and ASP.NET writes the problem.
+  - put `ProblemDetails` and `HttpValidationProblemDetails` in your `JsonSerializerContext` and leave out `AddProblemDetails()`. The
+    library then writes the problem itself, in about half the time and memory. [ADR 0001](https://github.com/Lukdrasil/Outcome/blob/main/docs/adr/0001-the-library-writes-the-problem-json.md)
+    lists the JSON settings that still leave it to ASP.NET.
 - put the values your endpoints return, and the types of the data you add to problems with `With`, `WriteTo` or `CustomizeProblem`, in
   your `JsonSerializerContext`. `string` and `int` need nothing, other types such as `double` or `DateTimeOffset` do.
 - serializing an error to JSON needs `Error`, its derived type, for example `NotFoundError`, and the types of its data in your context.
