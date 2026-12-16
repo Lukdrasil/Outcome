@@ -5,6 +5,7 @@ using System.Text.Json.Serialization;
 using System.Text.Json.Serialization.Metadata;
 
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 
@@ -37,6 +38,12 @@ public sealed class ProblemJsonTests
     [InlineData("references preserved", false)]
     [InlineData("a string converter", false)]
     [InlineData("an object converter", false)]
+    [InlineData("a polymorphic problem", false)]
+    [InlineData("a polymorphic validation problem", false)]
+    [InlineData("problem numbers as strings", false)]
+    [InlineData("validation problem numbers as strings", false)]
+    [InlineData("members reordered", false)]
+    [InlineData("another maximum depth", false)]
     public async Task The_problem_is_written_as_ASP_NET_writes_it(string settings, bool byTheLibrary)
     {
         Action<HttpJsonOptions> json = o =>
@@ -63,6 +70,57 @@ public sealed class ProblemJsonTests
                 case "an object converter":
                     options.Converters.Add(new Hiding());
                     break;
+                case "a polymorphic problem":
+                    options.TypeInfoResolver = options.TypeInfoResolver!.WithAddedModifier(type =>
+                    {
+                        if (type.Type == typeof(ProblemDetails))
+                        {
+                            type.PolymorphismOptions = new()
+                            {
+                                DerivedTypes = { new(typeof(ProblemDetails), "problem"), new(typeof(HttpValidationProblemDetails), "validation") },
+                            };
+                        }
+                    });
+                    break;
+                case "a polymorphic validation problem":
+                    options.TypeInfoResolver = options.TypeInfoResolver!.WithAddedModifier(type =>
+                    {
+                        if (type.Type == typeof(HttpValidationProblemDetails))
+                        {
+                            type.PolymorphismOptions = new() { DerivedTypes = { new(typeof(HttpValidationProblemDetails), "validation") } };
+                        }
+                    });
+                    break;
+                case "problem numbers as strings":
+                    options.TypeInfoResolver = options.TypeInfoResolver!.WithAddedModifier(type =>
+                    {
+                        if (type.Type == typeof(ProblemDetails))
+                        {
+                            type.NumberHandling = JsonNumberHandling.WriteAsString;
+                        }
+                    });
+                    break;
+                case "validation problem numbers as strings":
+                    options.TypeInfoResolver = options.TypeInfoResolver!.WithAddedModifier(type =>
+                    {
+                        if (type.Type == typeof(HttpValidationProblemDetails))
+                        {
+                            type.NumberHandling = JsonNumberHandling.WriteAsString;
+                        }
+                    });
+                    break;
+                case "members reordered":
+                    options.TypeInfoResolver = options.TypeInfoResolver!.WithAddedModifier(type =>
+                    {
+                        if (type.Type.IsAssignableTo(typeof(ProblemDetails)))
+                        {
+                            type.Properties.First(member => member.Name == "status").Order = -10;
+                        }
+                    });
+                    break;
+                case "another maximum depth":
+                    options.MaxDepth = 32;
+                    break;
             }
         };
         // Empties what the library fills in, so ASP.NET's defaults show, and sets what it leaves out.
@@ -85,6 +143,36 @@ public sealed class ProblemJsonTests
         var errors = Assert.IsType<Dictionary<string, string[]>>(new HttpValidationProblemDetails().Errors);
 
         Assert.Same(StringComparer.Ordinal, errors.Comparer);
+    }
+
+    [Fact]
+    public async Task Field_errors_set_to_null_are_written_as_ASP_NET_writes_them()
+    {
+        Error error = Error.Validation([new("name", "Required.")]);
+        Action<ErrorMappingOptions> mapping = o => o.CustomizeProblem<Error>((_, p) => ((HttpValidationProblemDetails)p).Errors = null!);
+
+        var ours = await Answer(error, _ => { }, mapping, services => { });
+        var aspNet = await Answer(error, _ => { }, mapping, services => services.AddSingleton<IProblemDetailsService, Declining>());
+
+        Assert.Equal(aspNet.Response, ours.Response);
+    }
+
+    [Fact]
+    public async Task Field_errors_and_data_in_other_dictionaries_are_written_as_ASP_NET_writes_them()
+    {
+        Error error = Error.Validation([new("name", "Required.", "NAME.REQUIRED"), new("Age", "Must be positive.")]);
+        Action<ErrorMappingOptions> mapping = o => o.CustomizeProblem<Error>((_, p) =>
+        {
+            var validation = (HttpValidationProblemDetails)p;
+            validation.Errors = new SortedDictionary<string, string[]>(validation.Errors, StringComparer.Ordinal);
+            p.Extensions = new SortedDictionary<string, object?>(p.Extensions, StringComparer.Ordinal) { ["limit"] = 5 };
+        });
+
+        var ours = await Answer(error, _ => { }, mapping, services => { });
+        var aspNet = await Answer(error, _ => { }, mapping, services => services.AddSingleton<IProblemDetailsService, Declining>());
+
+        Assert.Equal(aspNet.Response, ours.Response);
+        Assert.DoesNotContain(ours.Log.Lines, line => line.Contains("Writing value of type"));
     }
 
     [Fact]

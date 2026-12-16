@@ -15,7 +15,7 @@ using HttpJsonOptions = Microsoft.AspNetCore.Http.Json.JsonOptions;
 namespace Lukdrasil.Outcome;
 
 // Writes a problem byte for byte as ProblemHttpResult does, in half the time. An IProblemDetailsService may change the problem, and JSON
-// settings may write it differently: then ProblemHttpResult writes it.
+// settings or field errors set to null may write it differently: then ProblemHttpResult writes it.
 internal static class ProblemWriter
 {
     // What ProblemHttpResult fills in when a problem leaves it empty, for every status of an error.
@@ -47,7 +47,7 @@ internal static class ProblemWriter
 
     public static Task WriteAsync(HttpContext httpContext, ProblemDetails problem, int status, Layout? layout)
     {
-        if (layout is null)
+        if (layout is null || problem is HttpValidationProblemDetails { Errors: null })
         {
             return TypedResults.Problem(problem).ExecuteAsync(httpContext);
         }
@@ -218,7 +218,7 @@ internal static class ProblemWriter
                 IndentCharacter = options.IndentCharacter,
                 IndentSize = options.IndentSize,
                 NewLine = options.NewLine,
-                MaxDepth = options.MaxDepth == 0 ? 64 : options.MaxDepth,
+                MaxDepth = 64,
                 SkipValidation = true,
             };
             Type = Encode("type");
@@ -252,6 +252,7 @@ internal static class ProblemWriter
         public static Layout? Of(JsonSerializerOptions options) =>
             !options.NumberHandling.HasFlag(JsonNumberHandling.WriteAsString)
             && options.ReferenceHandler is null
+            && options.MaxDepth == 0
             && !options.Converters.Any(converter => Array.Exists(_memberTypes, converter.CanConvert))
             && HasMembers(options, typeof(ProblemDetails), "type", "title", "status", "detail", "instance")
             && HasMembers(options, typeof(HttpValidationProblemDetails), "type", "title", "status", "detail", "instance", "errors")
@@ -266,9 +267,12 @@ internal static class ProblemWriter
     private static bool HasMembers(JsonSerializerOptions options, Type problem, params string[] names) =>
         options.TryGetTypeInfo(problem, out JsonTypeInfo? type)
         && type.Kind == JsonTypeInfoKind.Object
+        && type.PolymorphismOptions is null
+        && type.NumberHandling is null
         && type.Properties.Count == names.Length + 1
         && type.Properties[^1].IsExtensionData
         && type.Properties.Take(names.Length).Select(member => member.Name).SequenceEqual(names)
+        && type.Properties.Zip(type.Properties.Skip(1)).All(pair => pair.First.Order <= pair.Second.Order)
         && type.Properties.All(member => member.CustomConverter is null && member.NumberHandling is null);
 
     private static (string? Type, string? Title) Default(int status)
