@@ -100,8 +100,8 @@ internal static class ProblemResponse
     // and without any code there is nothing to build.
     private static HttpValidationProblemDetails WithFields(InvalidError error, out Dictionary<string, string?[]>? codes)
     {
-        // The comparer ASP.NET gives the errors.
-        Dictionary<string, string[]> errors = new(StringComparer.Ordinal);
+        HttpValidationProblemDetails problem = new();
+        Dictionary<string, string[]> errors = (Dictionary<string, string[]>)problem.Errors;
         ReadOnlySpan<FieldError> fields = error.FieldSpan;
         codes = null;
         foreach (FieldError field in fields)
@@ -113,7 +113,6 @@ internal static class ProblemResponse
             }
         }
 
-        HttpValidationProblemDetails problem = new() { Errors = errors };
         if (codes is null)
         {
             return problem;

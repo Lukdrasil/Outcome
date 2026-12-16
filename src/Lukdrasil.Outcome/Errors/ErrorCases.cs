@@ -6,14 +6,18 @@ namespace Lukdrasil.Outcome;
 /// <inheritdoc cref="Error(string, string)"/>
 public record InvalidError(string Code, string Description) : Error(Code, Description)
 {
+    private readonly FieldError[] _fields = [];
+
+    // The factories hand over an array of their own, so it is not copied again.
+    internal InvalidError(string code, string description, FieldError[] fields) : this(code, description) => _fields = fields;
+
     /// <summary>The rejected fields, in the order they were reported. Empty when the error is not about fields.</summary>
-    public IReadOnlyList<FieldError> Fields { get; init => field = value ?? []; } = [];
+    public IReadOnlyList<FieldError> Fields { get => _fields; init => _fields = value is null ? [] : [.. value]; }
 
     /// <inheritdoc/>
     public virtual bool Equals(InvalidError? other) => base.Equals(other) && FieldSpan.SequenceEqual(other.FieldSpan);
 
-    // The array the factories make. A list of the caller's is copied.
-    internal ReadOnlySpan<FieldError> FieldSpan => Fields is FieldError[] own ? own : [.. Fields];
+    internal ReadOnlySpan<FieldError> FieldSpan => _fields;
 
     /// <inheritdoc/>
     public override int GetHashCode() => HashCode.Combine(base.GetHashCode(), Fields.Count);
