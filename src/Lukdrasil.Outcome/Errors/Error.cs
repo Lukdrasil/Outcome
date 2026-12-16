@@ -108,7 +108,7 @@ public closed record Error(string Code, string Description) : IResult, IEndpoint
     }
 
     private static InvalidError Validated(FieldError[] fields) =>
-        new("VALIDATION.FAILED", "One or more validation errors occurred.") { Fields = fields };
+        new("VALIDATION.FAILED", "One or more validation errors occurred.", fields);
 
     /// <summary>The input is well-formed but breaks a rule: 422.</summary>
     public static Error Unprocessable(string code, string description) => new UnprocessableError(code, description);
