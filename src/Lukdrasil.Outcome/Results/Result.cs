@@ -54,9 +54,24 @@ public readonly record struct Result : IResult, IEndpointMetadataProvider, Resul
     /// Succeeds when every result succeeds. A single error is passed on as it is. Several validation errors are merged into one; any other
     /// error wins over them, the first one first. An error type of your own is never merged, because it may define its own response.
     /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static Result Combine(params ReadOnlySpan<Result> results)
     {
-        List<InvalidError>? invalid = null;
+        foreach (Result result in results)
+        {
+            if (!result._isSuccess)
+            {
+                return CombineFailures(results);
+            }
+        }
+
+        return Success();
+    }
+
+    private static Result CombineFailures(ReadOnlySpan<Result> results)
+    {
+        InvalidError? first = null;
+        int count = 0;
         foreach (Result result in results)
         {
             if (result._isSuccess)
@@ -69,15 +84,27 @@ public readonly record struct Result : IResult, IEndpointMetadataProvider, Resul
                 return result;
             }
 
-            (invalid ??= []).Add(error);
+            first ??= error;
+            count++;
         }
 
-        return invalid switch
+        if (count < 2)
         {
-            null => Success(),
-            [InvalidError only] => Failure(only),
-            _ => Failure(Error.Merge(invalid)),
-        };
+            return first is null ? Success() : Failure(first);
+        }
+
+        // Only field errors failed, so every failure is one.
+        InvalidError[] invalid = new InvalidError[count];
+        count = 0;
+        foreach (Result result in results)
+        {
+            if (!result._isSuccess)
+            {
+                invalid[count++] = (InvalidError)result.ErrorOrDefault;
+            }
+        }
+
+        return Failure(Error.Merge(invalid));
     }
 
     /// <inheritdoc cref="Combine(ReadOnlySpan{Result})"/>
@@ -106,23 +133,23 @@ public readonly record struct Result : IResult, IEndpointMetadataProvider, Resul
     /// </summary>
     /// <example><code>Result.Combine(Email.Create(email), Name.Create(name), (e, n) => new User(e, n))</code></example>
     public static Result<TOut> Combine<T1, T2, TOut>(Result<T1> first, Result<T2> second, Func<T1, T2, TOut> create) =>
-        Combine(first.WithoutValue(), second.WithoutValue()).IsFailure(out Error? error)
-            ? error
-            : Result<TOut>.Success(create(first.Value, second.Value));
+        first.IsSuccess && second.IsSuccess
+            ? Result<TOut>.Success(create(first.Value, second.Value))
+            : Combine(first.WithoutValue(), second.WithoutValue()).Error;
 
     /// <inheritdoc cref="Combine{T1, T2, TOut}"/>
     public static Result<TOut> Combine<T1, T2, T3, TOut>(
         Result<T1> first, Result<T2> second, Result<T3> third, Func<T1, T2, T3, TOut> create) =>
-        Combine(first.WithoutValue(), second.WithoutValue(), third.WithoutValue()).IsFailure(out Error? error)
-            ? error
-            : Result<TOut>.Success(create(first.Value, second.Value, third.Value));
+        first.IsSuccess && second.IsSuccess && third.IsSuccess
+            ? Result<TOut>.Success(create(first.Value, second.Value, third.Value))
+            : Combine(first.WithoutValue(), second.WithoutValue(), third.WithoutValue()).Error;
 
     /// <inheritdoc cref="Combine{T1, T2, TOut}"/>
     public static Result<TOut> Combine<T1, T2, T3, T4, TOut>(
         Result<T1> first, Result<T2> second, Result<T3> third, Result<T4> fourth, Func<T1, T2, T3, T4, TOut> create) =>
-        Combine(first.WithoutValue(), second.WithoutValue(), third.WithoutValue(), fourth.WithoutValue()).IsFailure(out Error? error)
-            ? error
-            : Result<TOut>.Success(create(first.Value, second.Value, third.Value, fourth.Value));
+        first.IsSuccess && second.IsSuccess && third.IsSuccess && fourth.IsSuccess
+            ? Result<TOut>.Success(create(first.Value, second.Value, third.Value, fourth.Value))
+            : Combine(first.WithoutValue(), second.WithoutValue(), third.WithoutValue(), fourth.WithoutValue()).Error;
 
     /// <summary>Wraps an error in a failure.</summary>
     public static implicit operator Result(Error error) => Failure(error);

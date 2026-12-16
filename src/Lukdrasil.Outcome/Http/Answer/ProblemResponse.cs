@@ -1,4 +1,5 @@
 using System.Collections.Frozen;
+using System.Runtime.InteropServices;
 
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
@@ -29,7 +30,7 @@ internal static class ProblemResponse
     {
         Error error = answered.Public;
         Dictionary<string, string?[]>? codes = null;
-        ProblemDetails problem = error is InvalidError { Fields.Count: > 0 } invalid && ListsFields(status, error.GetType())
+        ProblemDetails problem = error is InvalidError { Fields.Count: > 0 } invalid && !IsSecret(status)
             ? WithFields(invalid, out codes)
             : new ProblemDetails();
         problem.Status = status;
@@ -37,9 +38,12 @@ internal static class ProblemResponse
         if (!IsSecret(status))
         {
             problem.Detail = error.Description;
-            foreach ((string name, object? value) in error.Details)
+            if (error.Details.Count > 0)
             {
-                problem.Extensions[name] = value;
+                foreach ((string name, object? value) in error.Details)
+                {
+                    problem.Extensions[name] = value;
+                }
             }
 
             error.WriteTo(problem);
@@ -92,29 +96,31 @@ internal static class ProblemResponse
     }
 
     // One code per message, in the same order, so a client can tell which message a code belongs to. A field without codes is left out,
-    // and without any code there is nothing to build. Indexed: a foreach over the list would allocate its enumerator.
+    // and without any code there is nothing to build.
     private static HttpValidationProblemDetails WithFields(InvalidError error, out Dictionary<string, string?[]>? codes)
     {
-        HttpValidationProblemDetails problem = new();
-        IReadOnlyList<FieldError> fields = error.Fields;
+        // The comparer ASP.NET gives the errors.
+        Dictionary<string, string[]> errors = new(StringComparer.Ordinal);
+        ReadOnlySpan<FieldError> fields = error.FieldSpan;
         codes = null;
-        for (int i = 0; i < fields.Count; i++)
+        foreach (FieldError field in fields)
         {
-            problem.Errors[fields[i].Field] = Append(problem.Errors, fields[i].Field, fields[i].Message);
-            if (fields[i].Code is not null)
+            Append(errors, field.Field, field.Message);
+            if (field.Code is not null)
             {
                 codes ??= new(StringComparer.Ordinal);
             }
         }
 
+        HttpValidationProblemDetails problem = new() { Errors = errors };
         if (codes is null)
         {
             return problem;
         }
 
-        for (int i = 0; i < fields.Count; i++)
+        foreach (FieldError field in fields)
         {
-            codes[fields[i].Field] = Append(codes, fields[i].Field, fields[i].Code);
+            Append(codes, field.Field, field.Code);
         }
 
         foreach ((string field, string?[] fieldCodes) in codes)
@@ -128,6 +134,9 @@ internal static class ProblemResponse
         return problem;
     }
 
-    private static T[] Append<T>(IDictionary<string, T[]> byField, string field, T item) =>
-        byField.TryGetValue(field, out T[]? items) ? [.. items, item] : [item];
+    private static void Append<T>(Dictionary<string, T[]> byField, string field, T item)
+    {
+        ref T[]? items = ref CollectionsMarshal.GetValueRefOrAddDefault(byField, field, out _);
+        items = items is null ? [item] : [.. items, item];
+    }
 }

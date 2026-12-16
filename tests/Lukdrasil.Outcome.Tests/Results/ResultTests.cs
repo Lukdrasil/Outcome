@@ -143,6 +143,9 @@ public class ResultTests
         Assert.True(Result.Combine(Result.Success(), Result.Success()).IsSuccess);
         Assert.Same(_notFound, Result.Combine(name, _notFound, age).Error);
         Assert.Equal("OTHER", Result.Combine(name, Error.Invalid("OTHER", "Not about a field.")).Error.Code);
+
+        Result both = Error.Validation([new("first", "Required."), new("last", "Required.")]);
+        Assert.Equal(["first", "last", "age"], ((InvalidError)Result.Combine(both, age).Error).Fields.Select(f => f.Field));
     }
 
     // Every validation error was built again, so its type, code and data were lost.

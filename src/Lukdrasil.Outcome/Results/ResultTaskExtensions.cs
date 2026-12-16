@@ -102,11 +102,11 @@ public static class ResultTaskExtensions
 
         /// <inheritdoc cref="Result{T}.BindAsync(Func{T, Task{Result}})"/>
         public async Task<Result<TOut>> BindAsync<TOut>(Func<T, Task<Result<TOut>>> next) =>
-            await (await task.ConfigureAwait(false)).BindAsync(next).ConfigureAwait(false);
+            (await task.ConfigureAwait(false)).TryGetValue(out T? value, out Error? error) ? await next(value).ConfigureAwait(false) : error;
 
         /// <inheritdoc cref="Result{T}.BindAsync(Func{T, Task{Result}})"/>
         public async Task<Result> BindAsync(Func<T, Task<Result>> next) =>
-            await (await task.ConfigureAwait(false)).BindAsync(next).ConfigureAwait(false);
+            (await task.ConfigureAwait(false)).TryGetValue(out T? value, out Error? error) ? await next(value).ConfigureAwait(false) : error;
 
         /// <inheritdoc cref="Result{T}.Ensure(Func{T, bool}, Error)"/>
         public async Task<Result<T>> EnsureAsync(Func<T, bool> condition, Error error) =>

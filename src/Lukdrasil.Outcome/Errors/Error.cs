@@ -70,15 +70,45 @@ public closed record Error(string Code, string Description) : IResult, IEndpoint
     {
         FieldError[] rejected = [.. fields];
         return rejected.Length > 0
-            ? new InvalidError("VALIDATION.FAILED", "One or more validation errors occurred.") { Fields = rejected }
+            ? Validated(rejected)
             : throw new ArgumentException("A validation error needs at least one field.", nameof(fields));
     }
 
-    // The data of the first one wins, as its other properties would.
-    internal static Error Merge(IReadOnlyCollection<InvalidError> errors) => Validation(errors.SelectMany(e => e.Fields)) with
+    // The data of the first one wins, as its other properties would. Each has a field, as only such errors are merged.
+    internal static Error Merge(ReadOnlySpan<InvalidError> errors)
     {
-        Details = errors.SelectMany(e => e.Details).DistinctBy(d => d.Key).ToDictionary(StringComparer.Ordinal).AsReadOnly(),
-    };
+        int count = 0;
+        foreach (InvalidError error in errors)
+        {
+            count += error.FieldSpan.Length;
+        }
+
+        FieldError[] fields = new FieldError[count];
+        Dictionary<string, object?>? details = null;
+        int at = 0;
+        foreach (InvalidError error in errors)
+        {
+            ReadOnlySpan<FieldError> own = error.FieldSpan;
+            own.CopyTo(fields.AsSpan(at));
+            at += own.Length;
+
+            if (error.Details.Count == 0)
+            {
+                continue;
+            }
+
+            foreach ((string name, object? value) in error.Details)
+            {
+                (details ??= new(StringComparer.Ordinal)).TryAdd(name, value);
+            }
+        }
+
+        Error merged = Validated(fields);
+        return details is null ? merged : merged with { Details = details.AsReadOnly() };
+    }
+
+    private static InvalidError Validated(FieldError[] fields) =>
+        new("VALIDATION.FAILED", "One or more validation errors occurred.") { Fields = fields };
 
     /// <summary>The input is well-formed but breaks a rule: 422.</summary>
     public static Error Unprocessable(string code, string description) => new UnprocessableError(code, description);
@@ -118,8 +148,18 @@ public closed record Error(string Code, string Description) : IResult, IEndpoint
             return true;
         }
 
-        if (other is null || EqualityContract != other.EqualityContract || Code != other.Code || Description != other.Description
-            || Details.Count != other.Details.Count)
+        if (other is null || EqualityContract != other.EqualityContract || Code != other.Code || Description != other.Description)
+        {
+            return false;
+        }
+
+        // Mostly both are the empty default.
+        if (ReferenceEquals(Details, other.Details))
+        {
+            return true;
+        }
+
+        if (Details.Count != other.Details.Count)
         {
             return false;
         }

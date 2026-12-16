@@ -1,8 +1,13 @@
 using System.Runtime.CompilerServices;
+using System.Text.Json;
+using System.Text.Json.Serialization.Metadata;
 
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
+
+using HttpJsonOptions = Microsoft.AspNetCore.Http.Json.JsonOptions;
 
 namespace Lukdrasil.Outcome;
 
@@ -13,53 +18,76 @@ internal static partial class HttpAnswer
     // Marks the request while the answer of a handler is written.
     private static readonly object _answeredByHandler = new();
 
-    // One per application, as each has its own factory.
-    private static readonly ConditionalWeakTable<ILoggerFactory, ILogger> _loggers = [];
-
-    public static Task WriteValueAsync<T>(T value, HttpContext httpContext)
+    public static Task WriteValueAsync<T>(T value, HttpContext httpContext) => value switch
     {
-        IResult answer = value switch
+        // Null is a success of a Result<string?>: the optional value is absent.
+        Unit or null => TypedResults.NoContent().ExecuteAsync(httpContext),
+        IResult result => result.ExecuteAsync(httpContext),
+        _ => WriteJsonAsync(value, httpContext),
+    };
+
+    // As Ok<T> writes the value, without its two log lines.
+    private static Task WriteJsonAsync<T>(T value, HttpContext httpContext)
+    {
+        if (httpContext.RequestServices.GetService<IOptions<HttpJsonOptions>>()?.Value.SerializerOptions is not { } options)
         {
-            // Null is a success of a Result<string?>: the optional value is absent.
-            Unit or null => TypedResults.NoContent(),
-            IResult result => result,
-            _ => TypedResults.Ok(value),
-        };
-        return answer.ExecuteAsync(httpContext);
+            return TypedResults.Ok(value).ExecuteAsync(httpContext);
+        }
+
+        // The declared type decides, unless the value is of another type and the declared one says nothing about its derived types. Then
+        // the value is written as object, which ASP.NET does to stay clear of source generators.
+        HttpResponse response = httpContext.Response;
+        response.StatusCode = StatusCodes.Status200OK;
+        JsonTypeInfo<T> type = Metadata<T>.Of(options);
+        return !typeof(T).IsValueType && !typeof(T).IsSealed && value!.GetType() != typeof(T) && type.PolymorphismOptions is null
+            ? response.WriteAsJsonAsync<object>(value, Metadata<object>.Of(options))
+            : response.WriteAsJsonAsync(value, type);
     }
 
-    public static async Task WriteErrorAsync(Error error, HttpContext httpContext)
+    // Looking the metadata up costs more than writing a small value, so it is kept for each settings.
+    private static class Metadata<T>
     {
-        // A handler may answer with another error or result, which comes back here. That one gets its problem: asking the handlers again
-        // could go on forever.
-        switch (ErrorAnswer.Decide(error, httpContext, askHandlers: !httpContext.Items.ContainsKey(_answeredByHandler)))
+        private static readonly ConditionalWeakTable<JsonSerializerOptions, JsonTypeInfo<T>> _ofOptions = [];
+
+        public static JsonTypeInfo<T> Of(JsonSerializerOptions options) =>
+            _ofOptions.GetValue(options, static options => options.GetTypeInfo<T>());
+    }
+
+    // A handler may answer with another error or result, which comes back here. That one gets its problem: asking the handlers again
+    // could go on forever.
+    public static Task WriteErrorAsync(Error error, HttpContext httpContext) =>
+        ErrorAnswer.Decide(error, httpContext, static httpContext => !httpContext.Items.ContainsKey(_answeredByHandler)) switch
         {
-            case ErrorAnswer.Handled handled:
-                if (handled.LogLevel is { } level)
-                {
-                    LogHandled(Logger(httpContext), level, error.Code, error);
-                }
+            ErrorAnswer.Handled handled => WriteHandledAsync(handled, error, httpContext),
+            ErrorAnswer.Problem problem => WriteProblemAsync(problem, error, httpContext),
+        };
 
-                httpContext.Items[_answeredByHandler] = null;
-                try
-                {
-                    await handled.Response.ExecuteAsync(httpContext).ConfigureAwait(false);
-                }
-                finally
-                {
-                    httpContext.Items.Remove(_answeredByHandler);
-                }
+    private static async Task WriteHandledAsync(ErrorAnswer.Handled handled, Error error, HttpContext httpContext)
+    {
+        if (handled.LogLevel is { } level)
+        {
+            LogHandled(handled.Services.Logger ?? Logger(httpContext), level, error.Code, error);
+        }
 
-                break;
-            case ErrorAnswer.Problem problem:
-                LogAnswer(Logger(httpContext), problem.LogLevel, problem.Status, error.Code, error);
-                await TypedResults.Problem(problem.Body).ExecuteAsync(httpContext).ConfigureAwait(false);
-                break;
+        httpContext.Items[_answeredByHandler] = null;
+        try
+        {
+            await handled.Response.ExecuteAsync(httpContext).ConfigureAwait(false);
+        }
+        finally
+        {
+            httpContext.Items.Remove(_answeredByHandler);
         }
     }
 
-    private static ILogger Logger(HttpContext httpContext) => _loggers.GetValue(
-        httpContext.RequestServices.GetRequiredService<ILoggerFactory>(), static factory => factory.CreateLogger("Lukdrasil.Outcome"));
+    private static Task WriteProblemAsync(ErrorAnswer.Problem problem, Error error, HttpContext httpContext)
+    {
+        LogAnswer(problem.Services.Logger ?? Logger(httpContext), problem.LogLevel, problem.Status, error.Code, error);
+        return ProblemWriter.WriteAsync(httpContext, problem.Body, problem.Status, problem.Services.Problems);
+    }
+
+    // Without logging: fails as asking for it fails.
+    private static ILogger Logger(HttpContext httpContext) => httpContext.RequestServices.GetRequiredService<ILoggerFactory>().CreateLogger("Lukdrasil.Outcome");
 
     [LoggerMessage(Message = "Answered {StatusCode} for error {ErrorCode}: {Error}")]
     private static partial void LogAnswer(ILogger logger, LogLevel level, int statusCode, string errorCode, Error error);

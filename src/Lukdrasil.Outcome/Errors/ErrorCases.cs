@@ -10,7 +10,10 @@ public record InvalidError(string Code, string Description) : Error(Code, Descri
     public IReadOnlyList<FieldError> Fields { get; init => field = value ?? []; } = [];
 
     /// <inheritdoc/>
-    public virtual bool Equals(InvalidError? other) => base.Equals(other) && Fields.SequenceEqual(other.Fields);
+    public virtual bool Equals(InvalidError? other) => base.Equals(other) && FieldSpan.SequenceEqual(other.FieldSpan);
+
+    // The array the factories make. A list of the caller's is copied.
+    internal ReadOnlySpan<FieldError> FieldSpan => Fields is FieldError[] own ? own : [.. Fields];
 
     /// <inheritdoc/>
     public override int GetHashCode() => HashCode.Combine(base.GetHashCode(), Fields.Count);

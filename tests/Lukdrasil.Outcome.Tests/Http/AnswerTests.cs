@@ -4,6 +4,7 @@ using System.Text.Json;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.HttpResults;
+using Microsoft.Extensions.DependencyInjection;
 
 using static Lukdrasil.Outcome.Tests.TestApp;
 
@@ -39,7 +40,37 @@ public sealed class AnswerTests
         Assert.Equal("""{"$type":"circle","radius":2}""", answer.Body);
     }
 
-    // There was no mapping for a result without a value.
+    // The library writes a value itself. It must answer as Ok<T> does.
+    [Fact]
+    public async Task A_value_is_written_as_Ok_writes_it()
+    {
+        await Same<User>(new User(1, "\u00C5da <b>"));
+        await Same<Animal>(new Dog("Rex", true));
+        await Same<Shape>(new Circle(2));
+        await Same<object>(new User(2, "Bo"));
+        await Same<int>(5);
+        await Same<IReadOnlyList<int>>([1, 2]);
+
+        static async Task Same<T>(T value)
+        {
+            Assert.Equal(await Write(TypedResults.Ok(value)), await Write(Result<T>.Success(value)));
+        }
+
+        static async Task<(int, string?, string)> Write(IResult result)
+        {
+            DefaultHttpContext context = new() { RequestServices = new ServiceCollection().AddLogging().BuildServiceProvider() };
+            using MemoryStream body = new();
+            context.Response.Body = body;
+            await result.ExecuteAsync(context);
+            return (context.Response.StatusCode, context.Response.ContentType, System.Text.Encoding.UTF8.GetString(body.ToArray()));
+        }
+    }
+
+    public record Animal(string Name);
+
+    public sealed record Dog(string Name, bool Barks) : Animal(Name);
+
+
     [Fact]
     public async Task No_value_is_204()
     {

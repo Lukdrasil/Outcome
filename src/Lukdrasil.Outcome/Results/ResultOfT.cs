@@ -228,13 +228,31 @@ public readonly record struct Result<T> : IResult, IEndpointMetadataProvider, Re
 
     /// <summary>The next <c>from</c> of a query expression. A failure ends the query.</summary>
     [EditorBrowsable(EditorBrowsableState.Never)]
-    public Result<TOut> SelectMany<TNext, TOut>(Func<T, Result<TNext>> next, Func<T, TNext, TOut> select) =>
-        Bind(value => next(value).Map(result => select(value, result)));
+    public Result<TOut> SelectMany<TNext, TOut>(Func<T, Result<TNext>> next, Func<T, TNext, TOut> select)
+    {
+        if (!_isSuccess)
+        {
+            return Result<TOut>.Failure(ErrorOrDefault);
+        }
+
+        return next(_value!).TryGetValue(out TNext? result, out Error? error)
+            ? Result<TOut>.Success(select(_value!, result))
+            : Result<TOut>.Failure(error);
+    }
 
     /// <inheritdoc cref="SelectMany{TNext, TOut}(Func{T, Result{TNext}}, Func{T, TNext, TOut})"/>
     [EditorBrowsable(EditorBrowsableState.Never)]
-    public Result<TOut> SelectMany<TOut>(Func<T, Result> next, Func<T, Unit, TOut> select) =>
-        Bind(value => next(value).Select(done => select(value, done)));
+    public Result<TOut> SelectMany<TOut>(Func<T, Result> next, Func<T, Unit, TOut> select)
+    {
+        if (!_isSuccess)
+        {
+            return Result<TOut>.Failure(ErrorOrDefault);
+        }
+
+        return next(_value!).IsFailure(out Error? error)
+            ? Result<TOut>.Failure(error)
+            : Result<TOut>.Success(select(_value!, default));
+    }
 
     /// <inheritdoc cref="SelectMany{TNext, TOut}(Func{T, Result{TNext}}, Func{T, TNext, TOut})"/>
     [EditorBrowsable(EditorBrowsableState.Never)]
@@ -247,7 +265,7 @@ public readonly record struct Result<T> : IResult, IEndpointMetadataProvider, Re
         BindAsync(value => next(value).Select(done => select(value, done)));
 
     /// <summary>The same outcome without the value, for example to <see cref="Result.Combine(ReadOnlySpan{Result})"/> it with others.</summary>
-    public Result WithoutValue() => Bind(_ => Result.Success());
+    public Result WithoutValue() => _isSuccess ? Result.Success() : Result.Failure(ErrorOrDefault);
 
     /// <inheritdoc/>
     public override string ToString() => _isSuccess ? $"Success({_value})" : $"Failure({ErrorOrDefault})";
