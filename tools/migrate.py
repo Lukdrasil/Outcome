@@ -11,37 +11,54 @@ Error.NotFound, Error.Conflict and the others.
 import re,sys,glob,os,collections
 left=collections.Counter()
 OWN={'Error',*sys.argv[1:]}
-def close(s,i,o,c):
-    d=0; q=None
-    while i<len(s):
-        ch=s[i]
-        if q:
+def close(text,start,opening,closing):
+    """The index of the bracket that closes the one at start, skipping string literals."""
+    depth=0
+    quote=None
+    i=start
+    while i<len(text):
+        ch=text[i]
+        if quote:
             if ch=='\\': i+=1
-            elif ch==q: q=None
-        elif ch=='"': q='"'
-        elif ch==o: d+=1
-        elif ch==c:
-            d-=1
-            if d==0: return i
+            elif ch==quote: quote=None
+        elif ch=='"': quote='"'
+        elif ch==opening: depth+=1
+        elif ch==closing:
+            depth-=1
+            if depth==0: return i
         i+=1
     raise ValueError
-def args(t):
-    out=[];d=0;q=None;cur=''
+def args(text):
+    """The comma-separated arguments of text, ignoring commas inside brackets and string literals."""
+    parts=[]
+    depth=0
+    quote=None
+    current=''
     i=0
-    while i<len(t):
-        ch=t[i]
-        if q:
-            cur+=ch
-            if ch=='\\': i+=1; cur+=t[i]
-            elif ch==q: q=None
-        elif ch=='"': q=ch;cur+=ch
-        elif ch in '([{<': d+=1;cur+=ch
-        elif ch in ')]}' or (ch=='>' and t[i-1]!='='): d-=1;cur+=ch
-        elif ch==',' and d==0: out.append(cur.strip());cur=''
-        else: cur+=ch
+    while i<len(text):
+        ch=text[i]
+        if quote:
+            current+=ch
+            if ch=='\\':
+                i+=1
+                current+=text[i]
+            elif ch==quote: quote=None
+        elif ch=='"':
+            quote=ch
+            current+=ch
+        elif ch in '([{<':
+            depth+=1
+            current+=ch
+        elif ch in ')]}' or (ch=='>' and text[i-1]!='='):
+            depth-=1
+            current+=ch
+        elif ch==',' and depth==0:
+            parts.append(current.strip())
+            current=''
+        else: current+=ch
         i+=1
-    if cur.strip(): out.append(cur.strip())
-    return out
+    if current.strip(): parts.append(current.strip())
+    return parts
 KIND={'Warning':'Error.Invalid(','Info':'Error.Invalid('}
 FAILURE='Error.Failure('
 def generics(s):

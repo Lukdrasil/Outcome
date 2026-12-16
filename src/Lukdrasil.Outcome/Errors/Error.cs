@@ -1,3 +1,5 @@
+using System.Collections.ObjectModel;
+using System.ComponentModel;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Text;
@@ -25,15 +27,12 @@ namespace Lukdrasil.Outcome;
 [JsonConverter(typeof(ErrorConverter))]
 public closed record Error(string Code, string Description) : IResult, IEndpointMetadataProvider, Error.IUnionMembers
 {
-    // Before Uninitialized: static fields are initialized in this order, and that error reads it.
-    private static readonly IReadOnlyDictionary<string, object?> _noDetails = new Dictionary<string, object?>();
-
     // The error of default(Result): a result nobody assigned must never read as a success.
     internal static readonly Error Uninitialized =
         new FailureError("RESULT.UNINITIALIZED", "The result was never assigned (default value).");
 
     /// <summary>Data for the client, next to the code and the description. Added by <see cref="With"/>.</summary>
-    public IReadOnlyDictionary<string, object?> Details { get; private init; } = _noDetails;
+    public IReadOnlyDictionary<string, object?> Details { get; private init; } = ReadOnlyDictionary<string, object?>.Empty;
 
     /// <summary>
     /// What the client gets instead of this error; by default this error itself. When the public error has a public error too, the client gets
@@ -52,11 +51,11 @@ public closed record Error(string Code, string Description) : IResult, IEndpoint
     }
 
     /// <summary>Adds data for the client. The response carries it under this name.</summary>
-    /// <exception cref="ArgumentException">The problem response has a member of that name, for example <c>status</c>.</exception>
+    /// <exception cref="ArgumentException">The problem response has a member of that name in any case, for example <c>status</c> or <c>Status</c>.</exception>
     /// <example><code>return Error.RateLimited("ORDER.QUOTA", "Too many pieces.").With("limit", 10);</code></example>
     public Error With(string name, object? value) => ProblemResponse.IsMember(name)
         ? throw new ArgumentException($"'{name}' is a member of the problem response. Use another name.", nameof(name))
-        : this with { Details = new Dictionary<string, object?>(Details, StringComparer.Ordinal) { [name] = value } };
+        : this with { Details = new Dictionary<string, object?>(Details, StringComparer.Ordinal) { [name] = value }.AsReadOnly() };
 
     /// <summary>The input is wrong: 400.</summary>
     public static Error Invalid(string code, string description) => new InvalidError(code, description);
@@ -71,15 +70,45 @@ public closed record Error(string Code, string Description) : IResult, IEndpoint
     {
         FieldError[] rejected = [.. fields];
         return rejected.Length > 0
-            ? new InvalidError("VALIDATION.FAILED", "One or more validation errors occurred.") { Fields = rejected }
+            ? Validated(rejected)
             : throw new ArgumentException("A validation error needs at least one field.", nameof(fields));
     }
 
-    // The data of the first one wins, as its other properties would.
-    internal static Error Merge(IReadOnlyCollection<InvalidError> errors) => Validation(errors.SelectMany(e => e.Fields)) with
+    // The data of the first one wins, as its other properties would. Each has a field, as only such errors are merged.
+    internal static Error Merge(ReadOnlySpan<InvalidError> errors)
     {
-        Details = errors.SelectMany(e => e.Details).DistinctBy(d => d.Key).ToDictionary(StringComparer.Ordinal),
-    };
+        int count = 0;
+        foreach (InvalidError error in errors)
+        {
+            count += error.FieldSpan.Length;
+        }
+
+        FieldError[] fields = new FieldError[count];
+        Dictionary<string, object?>? details = null;
+        int at = 0;
+        foreach (InvalidError error in errors)
+        {
+            ReadOnlySpan<FieldError> own = error.FieldSpan;
+            own.CopyTo(fields.AsSpan(at));
+            at += own.Length;
+
+            if (error.Details.Count == 0)
+            {
+                continue;
+            }
+
+            foreach ((string name, object? value) in error.Details)
+            {
+                (details ??= new(StringComparer.Ordinal)).TryAdd(name, value);
+            }
+        }
+
+        Error merged = Validated(fields);
+        return details is null ? merged : merged with { Details = details.AsReadOnly() };
+    }
+
+    private static InvalidError Validated(FieldError[] fields) =>
+        new("VALIDATION.FAILED", "One or more validation errors occurred.", fields);
 
     /// <summary>The input is well-formed but breaks a rule: 422.</summary>
     public static Error Unprocessable(string code, string description) => new UnprocessableError(code, description);
@@ -112,10 +141,39 @@ public closed record Error(string Code, string Description) : IResult, IEndpoint
     public static Error Failure(string code, string description) => new FailureError(code, description);
 
     /// <inheritdoc/>
-    public virtual bool Equals(Error? other) =>
-        other is not null && EqualityContract == other.EqualityContract && Code == other.Code && Description == other.Description
-        && Details.Count == other.Details.Count
-        && Details.All(d => other.Details.TryGetValue(d.Key, out object? value) && Equals(d.Value, value));
+    public virtual bool Equals(Error? other)
+    {
+        if (ReferenceEquals(this, other))
+        {
+            return true;
+        }
+
+        if (other is null || EqualityContract != other.EqualityContract || Code != other.Code || Description != other.Description)
+        {
+            return false;
+        }
+
+        // Mostly both are the empty default.
+        if (ReferenceEquals(Details, other.Details))
+        {
+            return true;
+        }
+
+        if (Details.Count != other.Details.Count)
+        {
+            return false;
+        }
+
+        foreach ((string name, object? value) in Details)
+        {
+            if (!other.Details.TryGetValue(name, out object? otherValue) || !Equals(value, otherValue))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
 
     /// <inheritdoc/>
     public override int GetHashCode() => HashCode.Combine(EqualityContract, Code, Description);
@@ -134,12 +192,12 @@ public closed record Error(string Code, string Description) : IResult, IEndpoint
 
     Task IResult.ExecuteAsync(HttpContext httpContext) => HttpAnswer.WriteErrorAsync(this, httpContext);
 
-    static void IEndpointMetadataProvider.PopulateMetadata(MethodInfo method, EndpointBuilder builder) => HttpAnswer.DescribeProblem(builder);
+    static void IEndpointMetadataProvider.PopulateMetadata(MethodInfo method, EndpointBuilder builder) => EndpointDescription.DescribeProblem(builder);
 
     object? IUnionMembers.Value => this;
 
     /// <summary>The contract the C# compiler uses for union patterns. Not meant to be called.</summary>
-    [System.ComponentModel.EditorBrowsable(System.ComponentModel.EditorBrowsableState.Never)]
+    [EditorBrowsable(EditorBrowsableState.Never)]
     public interface IUnionMembers
     {
         /// <summary>Compiler contract.</summary>

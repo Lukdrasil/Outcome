@@ -33,8 +33,8 @@ app.MapGet("/users/{id}", (Guid id, UserService service, CancellationToken ct) =
 | an `Error` | problem details with the status of its type |
 | `Error.Validation(...)` | the same, with `errors` per field |
 
-OpenAPI needs no call either: the success response follows from the return type, and every minimal API endpoint documents a problem as its
-`default` response. Where a client needs the exact status, add `.ProducesError<NotFoundError>()`.
+OpenAPI needs no call either: the success response follows from the return type, and every minimal API endpoint that returns a result or an
+error documents a problem as its `default` response. Where a client needs the exact status, add `.ProducesError<NotFoundError>()`.
 
 MVC actions can return results as well. There OpenAPI does not read the `default` response from a return type, so add it once for all of them:
 
@@ -51,6 +51,9 @@ Values and errors convert implicitly.
 
 A result is a struct and its default value is a failure, so a forgotten assignment never looks like a success.
 
+Two results are equal when both succeed with equal values or fail with equal errors. `result == error` asks whether the result failed with
+that error. A result is never null, so `result == null` is false, and so is `result == default`: write `default(Result<User>)`.
+
 ## Reading a result
 
 ```csharp
@@ -65,8 +68,14 @@ string text = result switch
 };
 ```
 
-`if (result is Error error) return error;` works too, and it is the way to read a `Result` without a value. The name `error` then belongs to
-the whole method, so a second check needs another name. With `TryGetValue` you reuse it: `out error`.
+A success with a null value, as in a `Result<string?>`, matches no type pattern. Give it a `null =>` arm.
+
+`if (result.IsFailure(out var error)) return error;` reads a `Result` without a value, or a `Result<T>` when only the error matters.
+`if (result is Error error) return error;` works too, but the name `error` then belongs to the whole method, so a second check needs another
+name. With `out` you reuse it: `out error`.
+
+A value that may be missing becomes a result with `ToResult`: `users.Find(id).ToResult(UserErrors.NotFound)`. `ToResultAsync` does the same
+for a task. `ToResult` on a task does not compile, because the task would become the value.
 
 ## Several steps
 
@@ -98,11 +107,14 @@ app.MapPost("/orders", (PlaceOrder request, OrderService service) =>
 | --- | --- |
 | `Map` | changes the value |
 | `Bind` | runs the next operation, which can fail |
-| `Ensure` | fails when the value does not meet a condition |
+| `Ensure` | fails when the value does not meet a condition, or with the error of a check that returns a `Result`; the value stays |
+| `Tap` | runs an action with the value, for logging and the like. `TapAsync` awaits an asynchronous one: `Tap(async ...)` does not compile, because nothing would await it |
+| `WithoutValue` | drops the value |
 | `CreatedAt` | answers 201 with the address |
 
-`MapError` changes the error, and `Match` ends the chain. A step whose name ends with `Async` returns a task. It takes asynchronous work, or
-continues a `Task<Result<T>>`, so one `await` covers the whole chain.
+`MapError` changes the error, `TapError` sees it, and `Match` ends the chain. A step whose name ends with `Async` returns a task. It takes
+asynchronous work, or continues a `Task<Result<T>>`, so one `await` covers the whole chain, `MatchAsync` included. For a `ValueTask<Result<T>>`
+call `.AsTask()` first. Every step exists for `Result<T>`, `Result` and a task of either; `Result` has no `WithoutValue`.
 
 ## Errors
 
@@ -119,7 +131,17 @@ continues a `Task<Result<T>>`, so one `await` covers the whole chain.
 | `UnavailableError` | 503 | `Error.Unavailable` | `UpstreamError` 502, `Error.Upstream` |
 | `FailureError` | 500 | `Error.Failure` | |
 
-For a 5xx the client gets the code only. The description goes to the log, because it may name hosts, paths or tables.
+The client gets a problem details body with the code as its `title`:
+
+```json
+{ "type": "https://tools.ietf.org/html/rfc9110#section-15.5.5", "title": "ORDER.NOT_FOUND", "status": 404, "detail": "No such order." }
+```
+
+`builder.Services.AddProblemDetails()` adds the `traceId`, and its customizations apply to these responses too.
+
+For a 5xx the client gets the code only. The description goes to the log, because it may name hosts, paths or tables. The log category is
+`Lukdrasil.Outcome`: a 4xx is logged at `Debug`, a 5xx at `Error`, and an error hidden behind a `PublicError` at `Information`. An error
+whose own status is a 5xx is logged at `Error` also when it is hidden or an `OnError` handler answered it.
 
 Data for the client goes next to the code. Like the description, it stays out of a 5xx response:
 
@@ -127,7 +149,7 @@ Data for the client goes next to the code. Like the description, it stays out of
 return Error.RateLimited("ORDER.QUOTA", "Too many pieces.").With("limit", 10);
 ```
 
-The names of problem details members (`type`, `title`, `status`, `detail`, `instance`, `errors`, `errorCodes`) are taken; `With` throws for them.
+The names of problem details members (`type`, `title`, `status`, `detail`, `instance`, `errors`, `errorCodes`) are taken in any case, so `Status` is too; `With` throws for them, and so does the response when `WriteTo` or `CustomizeProblem` adds data under one of them.
 
 Validation:
 
@@ -137,15 +159,29 @@ return Error.Validation("email", "Not an e-mail address.");
 // Makes one value from 2 to 4 results. The client gets the field errors of all of them at once.
 Result<User> user = Result.Combine(Name.Create(name), Email.Create(email), (name, email) => new User(name, email));
 
-// The same for results without a value.
+// The same for results without a value, and for a collection.
 Result valid = Result.Combine(CheckName(name), CheckEmail(email));
+Result<IReadOnlyList<Line>> lines = Result.Combine(request.Lines.Select(Line.Create));
+
+// A result without a value among results with one: WithoutValue() on the others, or a Result<Unit>.
+Result<Customer> customer = Result.Combine(Name.Create(name), (Result<Unit>)CheckAge(age), (name, _) => new Customer(name));
 
 // FluentValidation
-return Error.Validation(outcome.Errors.Select(e => new FieldError(e.PropertyName, e.ErrorMessage, e.ErrorCode)));
+if (!outcome.IsValid)
+{
+    return Error.Validation(outcome.Errors.Select(e => new FieldError(e.PropertyName, e.ErrorMessage, e.ErrorCode)));
+}
 ```
 
 A single error comes out of `Combine` as it went in. Among several, any other error goes before field errors, because then the fields do not
 matter. An error type of your own is never merged with others, not even one derived from `InvalidError`.
+
+A field error with a code adds `errorCodes` to the response. It has one code per message of a field, in the same order, and `null` for a
+message without one. A field whose messages have no code is left out:
+
+```json
+{ "errors": { "name": ["Required.", "Too short."], "age": ["Must be positive."] }, "errorCodes": { "name": ["NAME.REQUIRED", null] } }
+```
 
 Attributes on a request type, checked by the `AddValidation()` of ASP.NET Core, answer before your handler runs. The error mapping below does
 not apply to that response.
@@ -193,6 +229,9 @@ app.MapGroup("/orders").WithErrorMapping(o => o
     .OnError<QuotaExceeded>(error => TypedResults.Text($"At most {error.Limit} pieces.", statusCode: 429)));
 ```
 
+The rules of an endpoint are read at its first error and kept, so set them before the application starts. An error answered outside an
+endpoint, for example by a middleware, follows the rules of the application.
+
 | To | Use |
 | --- | --- |
 | answer an error with another status | `MapStatus<TError>` |
@@ -207,7 +246,7 @@ The status comes from the first of these that has one:
 3. `MapStatus` for its kind: `MapStatus<ConflictError>(400)` answers 400 to a `LockedError` too
 4. the table above
 
-Nothing else changes it, so OpenAPI and the response agree. `CustomizeProblem` and `WriteTo` throw when they set `problem.Status`. Where the
+Nothing else changes it, so OpenAPI and the response agree as long as `ProducesError` names the right type (see below). `CustomizeProblem` and `WriteTo` throw when they set `problem.Status`. Where the
 status depends on the data, answer with another error:
 
 ```csharp
@@ -216,14 +255,16 @@ status depends on the data, answer with another error:
 
 That error gets its problem response, and no handler is asked about it.
 
-Of several rules, one for the very type of the error wins on any level. Among the others, the endpoint goes before its groups and the groups
+Of several of your rules, one for the very type of the error wins on any level. Among the others, the endpoint goes before its groups and the groups
 before the application. On one level the most derived type goes first, and of two calls for one type the last. `CustomizeProblem` applies all
 of them, the strongest one last, and after `WriteTo`.
 
 An `OnError` for a kind also answers the errors that define their own output. An error with a `PublicError` is hidden from rules for its kind;
-only one for its very type applies. `ProducesError` does not know the public error, so announce that one.
+only one for its very type applies. A public error may have a `PublicError` of its own; a chain of more than 16 throws. `ProducesError` does
+not know the public error, so announce that one, or the original when it has a `MapStatus` of its own.
 
-The library does not log an error that an `OnError` handler answered. It always logs one with a `PublicError`.
+The library logs an error that an `OnError` handler answered only when the response hides something: one with a `PublicError` at
+`Information`, one whose own status is a 5xx at `Error`.
 
 [samples/Shop](https://github.com/Lukdrasil/Outcome/tree/main/samples/Shop) is a small application with most of this.
 
@@ -235,8 +276,26 @@ The library does not log an error that an `OnError` handler answered. It always 
 - The `default` response in OpenAPI is listed as `application/json`. The real one is `application/problem+json`, as ASP.NET Core does not let a
   library set it for that response only.
 - A failure that is not an error, such as a list of refused rows, does not fit a result. Use a union of your own: `union Import(Report, Refusals);`.
+- A handler lambda that returns an error on one path and a value on another needs its return type:
+  `async Task<Result<User>> (int id) => ...`. Without it C# reports CS1678, that the parameter should be an `HttpContext`.
 - A result inside another object does not serialize to JSON; serialize the value or the error. The JSON of an error is for messages and
-  records of your own: it holds everything, also what a response leaves out.
+  records of your own: it holds everything, also what a response leaves out. Read back into its derived type, an error gets its properties but not the data of
+`With`.
+
+## Native AOT
+
+The package is trimming and AOT compatible. In a `PublishAot` application:
+
+- let the JSON options write problem details in one of two ways. Without either the first request fails and says so.
+  - call `builder.Services.AddProblemDetails()`. It adds the `traceId` and runs `CustomizeProblemDetails`, and ASP.NET writes the problem.
+  - put `ProblemDetails` and `HttpValidationProblemDetails` in your `JsonSerializerContext` and leave out `AddProblemDetails()`. The
+    library then writes the problem itself, in about half the time and memory. [ADR 0001](https://github.com/Lukdrasil/Outcome/blob/main/docs/adr/0001-the-library-writes-the-problem-json.md)
+    lists the JSON settings that still leave it to ASP.NET.
+- put the values your endpoints return, and the types of the data you add to problems with `With`, `WriteTo` or `CustomizeProblem`, in
+  your `JsonSerializerContext`. `string` and `int` need nothing, other types such as `double` or `DateTimeOffset` do.
+- serializing an error to JSON needs `Error`, its derived type, for example `NotFoundError`, and the types of its data in your context.
+
+[samples/Aot](https://github.com/Lukdrasil/Outcome/tree/main/samples/Aot) is published with Native AOT. CI publishes it and checks its answers.
 
 ## Migrating from Lukdrasil.Error, Lukdrasil.Result and Lukdrasil.Validation
 

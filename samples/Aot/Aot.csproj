@@ -1,0 +1,9 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+  <PropertyGroup>
+    <PublishAot>true</PublishAot>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.AspNetCore.OpenApi" Version="11.0.1" />
+    <ProjectReference Include="..\..\src\Lukdrasil.Outcome\Lukdrasil.Outcome.csproj" />
+  </ItemGroup>
+</Project>
