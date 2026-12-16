@@ -44,6 +44,7 @@ public sealed class ProblemJsonTests
     [InlineData("validation problem numbers as strings", false)]
     [InlineData("members reordered", false)]
     [InlineData("another maximum depth", false)]
+    [InlineData("the default maximum depth stated", true)]
     public async Task The_problem_is_written_as_ASP_NET_writes_it(string settings, bool byTheLibrary)
     {
         Action<HttpJsonOptions> json = o =>
@@ -120,6 +121,9 @@ public sealed class ProblemJsonTests
                     break;
                 case "another maximum depth":
                     options.MaxDepth = 32;
+                    break;
+                case "the default maximum depth stated":
+                    options.MaxDepth = 64;
                     break;
             }
         };

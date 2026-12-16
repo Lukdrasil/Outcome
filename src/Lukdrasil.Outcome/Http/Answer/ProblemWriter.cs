@@ -252,7 +252,7 @@ internal static class ProblemWriter
         public static Layout? Of(JsonSerializerOptions options) =>
             !options.NumberHandling.HasFlag(JsonNumberHandling.WriteAsString)
             && options.ReferenceHandler is null
-            && options.MaxDepth == 0
+            && options.MaxDepth is 0 or 64
             && !options.Converters.Any(converter => Array.Exists(_memberTypes, converter.CanConvert))
             && HasMembers(options, typeof(ProblemDetails), "type", "title", "status", "detail", "instance")
             && HasMembers(options, typeof(HttpValidationProblemDetails), "type", "title", "status", "detail", "instance", "errors")

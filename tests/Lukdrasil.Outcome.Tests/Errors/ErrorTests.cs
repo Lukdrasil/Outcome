@@ -143,6 +143,17 @@ public class ErrorTests
         Assert.Equal(new InvalidError("C", "d") { Fields = [new("a", "m")] }, error);
     }
 
+    [Fact]
+    public void A_validation_error_keeps_its_fields_when_the_callers_array_changes()
+    {
+        FieldError[] fields = [new("a", "m")];
+        InvalidError error = new("C", "d") { Fields = fields };
+
+        fields[0] = new("c", "m");
+
+        Assert.Equal([new FieldError("a", "m")], error.Fields);
+    }
+
     public sealed record Holder(Result<int> Count);
 
     [Fact]

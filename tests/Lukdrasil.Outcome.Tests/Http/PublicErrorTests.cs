@@ -66,6 +66,15 @@ public sealed class PublicErrorTests
         Assert.Equal("/help", Json(answer.Body).GetProperty("help").GetString());
     }
 
+    // The error between the original and the public one took the rules of the public error.
+    [Fact]
+    public async Task A_mapping_of_an_error_in_the_middle_of_the_chain_applies()
+    {
+        var answer = await Get(Result () => new StepFailed(new OtherTenant("acme")), o => o.MapStatus<OtherTenant>(410));
+
+        Assert.Equal(HttpStatusCode.Gone, answer.Status);
+    }
+
     [Fact]
     public async Task An_error_hidden_by_a_handler_for_its_public_error_is_in_the_log()
     {
