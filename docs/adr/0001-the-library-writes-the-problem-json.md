@@ -6,3 +6,4 @@ An error response is written by the library with a `Utf8JsonWriter`, not by `Pro
 
 - The Information log lines of `ProblemHttpResult` are not written on this path.
 - A setting that changes a problem type through a resolver modifier (`ShouldSerialize`, `Get`) or a converter inside a source-generated context is not detected; such an application should register an `IProblemDetailsService` or keep the defaults.
+- An application with an `IProblemDetailsService`, which `AddProblemDetails()` registers, keeps ASP.NET's writer and its slower answers. Matching it would mean copying ASP.NET's internal default writer: its Accept header check, its `traceId` key, which .NET 10 named through the naming policy and .NET 11 named literally again, its `CustomizeProblemDetails` hook, and the second writer that controller applications always register. A servicing release could change those bytes without the library noticing.
