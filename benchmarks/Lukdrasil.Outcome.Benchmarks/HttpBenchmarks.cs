@@ -9,15 +9,15 @@ namespace Lukdrasil.Outcome.Benchmarks;
 [MemoryDiagnoser]
 public class HttpBenchmarks
 {
-    private readonly IResult _value = Result.Success(new User(1, "Ada")).ToHttpResult();
-    private readonly IResult _notFound = ((Result<User>)Error.NotFound("USER.NOT_FOUND", "No such user.")).ToHttpResult();
-    private readonly IResult _userNotFound = ((Result<User>)new UserNotFound(1)).ToHttpResult();
-    private readonly IResult _validation = ((Result<User>)Error.Validation(
-        [new("name", "Required.", "NAME.REQUIRED"), new("name", "Too short."), new("age", "Must be positive.")])).ToHttpResult();
-    private readonly IResult _validationWithoutCodes = ((Result<User>)Error.Validation(
-        [new("name", "Required."), new("name", "Too short."), new("age", "Must be positive.")])).ToHttpResult();
-    private readonly IResult _hidden = ((Result<User>)new OtherTenant("acme")).ToHttpResult();
-    private readonly IResult _failure = ((Result<User>)Error.Failure("DB.DOWN", "db01.internal refused")).ToHttpResult();
+    private readonly IResult _value = Answer(Result.Success(new User(1, "Ada")));
+    private readonly IResult _notFound = Answer(Error.NotFound("USER.NOT_FOUND", "No such user."));
+    private readonly IResult _userNotFound = Answer(new UserNotFound(1));
+    private readonly IResult _validation = Answer(Error.Validation(
+        [new("name", "Required.", "NAME.REQUIRED"), new("name", "Too short."), new("age", "Must be positive.")]));
+    private readonly IResult _validationWithoutCodes = Answer(Error.Validation(
+        [new("name", "Required."), new("name", "Too short."), new("age", "Must be positive.")]));
+    private readonly IResult _hidden = Answer(new OtherTenant("acme"));
+    private readonly IResult _failure = Answer(Error.Failure("DB.DOWN", "db01.internal refused"));
 
     private HttpContext _plain = null!;
     private HttpContext _inGroups = null!;
@@ -70,6 +70,13 @@ public class HttpBenchmarks
 
     [Benchmark]
     public Task ServerError() => _failure.ExecuteAsync(_plain);
+
+    // 0.0.1, the baseline, has a result that is an IResult itself.
+#if BASELINE
+    private static IResult Answer(Result<User> result) => result;
+#else
+    private static IResult Answer(Result<User> result) => result.ToHttpResult();
+#endif
 
     private static DefaultHttpContext Context(IServiceProvider services, params ErrorMappingOptions[] groups)
     {
