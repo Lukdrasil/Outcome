@@ -15,9 +15,9 @@ namespace Lukdrasil.Outcome.AspNetCore.Tests;
 
 public sealed class WithOutcomeTests
 {
-    // The endpoint filter answers through its own code; the adapter is what it must equal.
+    // The endpoint filter answers through its own code; ToHttpResult() is what it must equal.
     [Fact]
-    public async Task The_filter_answers_as_the_adapter()
+    public async Task The_filter_answers_as_ToHttpResult()
     {
         await Same(() => Result.Success(new User(1, "Ada")), r => r.ToHttpResult());
         await Same(() => Task.FromResult(Result.Success(new User(1, "Ada"))), r => r.Result.ToHttpResult());
@@ -60,7 +60,7 @@ public sealed class WithOutcomeTests
     }
 
     [Fact]
-    public async Task OpenApi_describes_an_endpoint_with_the_filter_as_one_with_the_adapter()
+    public async Task OpenApi_describes_an_endpoint_with_the_filter_as_one_with_ToHttpResult()
     {
         static Task<Result<User>> Value() => Task.FromResult(Result.Success(new User(1, "Ada")));
         static Result Void() => Result.Success();
