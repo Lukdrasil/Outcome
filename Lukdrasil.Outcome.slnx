@@ -4,6 +4,7 @@
   <Project Path="tests/Lukdrasil.Outcome.Tests/Lukdrasil.Outcome.Tests.csproj" />
   <Project Path="tests/Lukdrasil.Outcome.AspNetCore.Tests/Lukdrasil.Outcome.AspNetCore.Tests.csproj" />
   <Project Path="tests/Lukdrasil.Outcome.AspNetCore.NoReflectionTests/Lukdrasil.Outcome.AspNetCore.NoReflectionTests.csproj" />
+  <Project Path="samples/Shop.Domain/Shop.Domain.csproj" />
   <Project Path="samples/Shop/Shop.csproj" />
   <Project Path="samples/Aot/Aot.csproj" />
   <Project Path="benchmarks/Lukdrasil.Outcome.Benchmarks/Lukdrasil.Outcome.Benchmarks.csproj" />

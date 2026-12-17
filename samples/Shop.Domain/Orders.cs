@@ -21,7 +21,7 @@ public sealed record QuotaExceeded(int Limit)
 }
 
 /// <summary>Not found for good: 410 instead of the 404 of its kind.</summary>
-[ErrorStatus(StatusCodes.Status410Gone)]
+[ErrorStatus(410)]
 public sealed record Discontinued(string Replacement) : NotFoundError("PRODUCT.DISCONTINUED", "No longer sold.")
 {
     protected override void WriteDetails(IDictionary<string, object?> details) => details["replacement"] = Replacement;
