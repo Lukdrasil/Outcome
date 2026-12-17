@@ -31,6 +31,8 @@ public class EndpointBenchmarks
         api.MapGet("/value", Result<User> () => _ada);
         api.MapGet("/not-found", Result<User> () => _notFound);
         api.MapGet("/unit", Result () => Result.Success());
+        api.MapGet("/number", Result<int> () => 42);
+        api.MapGet("/error", Error () => _notFound);
         api.MapGet("/async", async Task<Result<User>> () =>
         {
             await Task.Yield();
@@ -57,6 +59,12 @@ public class EndpointBenchmarks
 
     [Benchmark]
     public Task Unit() => Run("/unit");
+
+    [Benchmark]
+    public Task Number() => Run("/number");
+
+    [Benchmark]
+    public Task ErrorOnly() => Run("/error");
 
     [Benchmark]
     public Task ValueAsync() => Run("/async");
