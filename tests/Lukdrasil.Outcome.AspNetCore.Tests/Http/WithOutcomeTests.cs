@@ -11,13 +11,13 @@ using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 
-namespace Lukdrasil.Outcome.Tests;
+namespace Lukdrasil.Outcome.AspNetCore.Tests;
 
 public sealed class WithOutcomeTests
 {
-    // The endpoint filter and the adapter answer through their own code; the result as IResult is what they must equal.
+    // The endpoint filter answers through its own code; the adapter is what it must equal.
     [Fact]
-    public async Task The_filter_and_the_adapter_answer_as_the_result_itself()
+    public async Task The_filter_answers_as_the_adapter()
     {
         await Same(() => Result.Success(new User(1, "Ada")), r => r.ToHttpResult());
         await Same(() => Task.FromResult(Result.Success(new User(1, "Ada"))), r => r.Result.ToHttpResult());
@@ -60,26 +60,29 @@ public sealed class WithOutcomeTests
     }
 
     [Fact]
-    public async Task OpenApi_describes_an_endpoint_with_the_filter_as_one_without_it()
+    public async Task OpenApi_describes_an_endpoint_with_the_filter_as_one_with_the_adapter()
     {
-        static void Map(IEndpointRouteBuilder routes, string prefix)
-        {
-            routes.MapGet($"{prefix}/value", Task<Result<User>> () => Task.FromResult(Result.Success(new User(1, "Ada")))).ProducesError<NotFoundError>();
-            routes.MapGet($"{prefix}/void", Result () => Result.Success()).ProducesError<InvalidError>();
-            routes.MapGet($"{prefix}/created", Result<Created<User>> () => TypedResults.Created("/", new User(1, "Ada")));
-            routes.MapGet($"{prefix}/error", () => new NotFoundError("C", "d"));
-        }
+        static Task<Result<User>> Value() => Task.FromResult(Result.Success(new User(1, "Ada")));
+        static Result Void() => Result.Success();
+        static Result<Created<User>> Created() => TypedResults.Created("/", new User(1, "Ada"));
+        static NotFoundError Failed() => new("C", "d");
 
         var answer = await TestApp.Send(app =>
         {
-            Map(app, "/old");
-            Map(app.MapGroup("").WithOutcome(), "/new");
+            app.MapGet("/filter/value", Value).ProducesError<NotFoundError>();
+            app.MapGet("/filter/void", Void).ProducesError<InvalidError>();
+            app.MapGet("/filter/created", Created);
+            app.MapGet("/filter/error", Failed);
+            app.MapGet("/adapter/value", async () => (await Value()).ToHttpResult()).ProducesError<NotFoundError>();
+            app.MapGet("/adapter/void", () => Void().ToHttpResult()).ProducesError<InvalidError>();
+            app.MapGet("/adapter/created", () => Created().ToHttpResult());
+            app.MapGet("/adapter/error", () => Failed().ToHttpResult());
         }, "/openapi/v1.json");
 
         JsonElement paths = TestApp.Json(answer.Body).GetProperty("paths");
         foreach (string path in new[] { "/value", "/void", "/created", "/error" })
         {
-            Assert.Equal(Responses("/old" + path), Responses("/new" + path));
+            Assert.Equal(Responses("/adapter" + path), Responses("/filter" + path));
         }
 
         Assert.DoesNotContain("Result", answer.Body, StringComparison.Ordinal);
@@ -110,10 +113,13 @@ public sealed class WithOutcomeTests
     private sealed class Conventions : IEndpointConventionBuilder
     {
         private readonly List<Action<EndpointBuilder>> _conventions = [];
+        private readonly List<Action<EndpointBuilder>> _finally = [];
 
         public void Add(Action<EndpointBuilder> convention) => _conventions.Add(convention);
 
-        public void Apply(EndpointBuilder endpoint) => _conventions.ForEach(convention => convention(endpoint));
+        public void Finally(Action<EndpointBuilder> convention) => _finally.Add(convention);
+
+        public void Apply(EndpointBuilder endpoint) => _conventions.Concat(_finally).ToList().ForEach(convention => convention(endpoint));
     }
 
     private static async Task Same<TResult>(Func<TResult> handler, Func<TResult, IResult> adapt)
@@ -122,15 +128,12 @@ public sealed class WithOutcomeTests
         builder.WebHost.UseTestServer();
         builder.Logging.ClearProviders();
         await using WebApplication app = builder.Build();
-        app.MapGet("/old", handler);
         app.MapGroup("").WithOutcome().MapGet("/filter", handler);
         app.MapGet("/adapter", () => adapt(handler()));
         await app.StartAsync();
         HttpClient client = app.GetTestClient();
 
-        string old = await Answer(client, "/old");
-        Assert.Equal(old, await Answer(client, "/filter"));
-        Assert.Equal(old, await Answer(client, "/adapter"));
+        Assert.Equal(await Answer(client, "/adapter"), await Answer(client, "/filter"));
     }
 
     private static async Task<string> Answer(HttpClient client, string url)

@@ -4,11 +4,12 @@ using System.Text.Json;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.HttpResults;
+using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
 
-using static Lukdrasil.Outcome.Tests.TestApp;
+using static Lukdrasil.Outcome.AspNetCore.Tests.TestApp;
 
-namespace Lukdrasil.Outcome.Tests;
+namespace Lukdrasil.Outcome.AspNetCore.Tests;
 
 public sealed class AnswerTests
 {
@@ -53,7 +54,7 @@ public sealed class AnswerTests
 
         static async Task Same<T>(T value)
         {
-            Assert.Equal(await Write(TypedResults.Ok(value)), await Write(Result<T>.Success(value)));
+            Assert.Equal(await Write(TypedResults.Ok(value)), await Write(Result<T>.Success(value).ToHttpResult()));
         }
 
         static async Task<(int, string?, string)> Write(IResult result)
@@ -91,7 +92,7 @@ public sealed class AnswerTests
             return id > 0 ? TypedResults.Created($"/users/{id}", new User(id, "Ada")) : UserNotFound;
         }
 
-        static void Map(WebApplication app) => app.MapPost("/x/{id}", Create);
+        static void Map(IEndpointRouteBuilder app) => app.MapPost("/x/{id}", Create);
 
         Assert.Equal(HttpStatusCode.Created, (await Send(Map, "/x/1", HttpMethod.Post)).Status);
         Assert.Equal(HttpStatusCode.NotFound, (await Send(Map, "/x/0", HttpMethod.Post)).Status);
@@ -166,7 +167,7 @@ public sealed class AnswerTests
                 Result result = cases[(i + thread) % cases.Length].Error;
                 DefaultHttpContext context = new() { RequestServices = services };
                 context.Response.Body = Stream.Null;
-                await ((IResult)result).ExecuteAsync(context);
+                await result.ToHttpResult().ExecuteAsync(context);
                 answered[i] = context.Response.StatusCode;
             }
 
@@ -189,7 +190,7 @@ public sealed class AnswerTests
     [Fact]
     public async Task Created_at_answers_201_with_the_address()
     {
-        static void Map(WebApplication app)
+        static void Map(IEndpointRouteBuilder app)
         {
             app.MapGet("/now", () => Result.Success(new User(1, "Ada")).CreatedAt(u => $"/users/{u.Id}"));
             app.MapGet("/later", () => Task.FromResult(Result.Success(new User(2, "Bob"))).CreatedAtAsync(u => $"/users/{u.Id}"));
@@ -200,7 +201,7 @@ public sealed class AnswerTests
         Assert.Equal((HttpStatusCode.Created, """{"id":2,"name":"Bob"}"""), await StatusAndBody(Map, "/later"));
         Assert.Equal(HttpStatusCode.NotFound, (await Send(Map, "/failed")).Status);
 
-        static async Task<(HttpStatusCode, string)> StatusAndBody(Action<WebApplication> map, string url)
+        static async Task<(HttpStatusCode, string)> StatusAndBody(Action<IEndpointRouteBuilder> map, string url)
         {
             var answer = await Send(map, url);
             return (answer.Status, answer.Body);
@@ -238,17 +239,17 @@ public sealed class AnswerTests
     [Fact]
     public async Task A_handler_that_returns_IResult_can_return_either()
     {
-        var answer = await Get(IResult () => UserNotFound, o => o.MapStatus<NotFoundError>(410));
+        var answer = await Get(IResult () => UserNotFound.ToHttpResult(), o => o.MapStatus<NotFoundError>(410));
         Assert.Equal(HttpStatusCode.Gone, answer.Status);
 
-        Assert.Equal("5", (await Send(app => app.MapGet("/x", IResult () => Result.Success(5)))).Body);
+        Assert.Equal("5", (await Send(app => app.MapGet("/x", IResult () => Result.Success(5).ToHttpResult()))).Body);
     }
 
     // One such endpoint broke every request of the application.
     [Fact]
     public async Task A_handler_can_return_an_error_itself()
     {
-        static void Map(WebApplication app)
+        static void Map(IEndpointRouteBuilder app)
         {
             app.MapGet("/ok", () => "ok");
             app.MapGet("/error", () => Error.Conflict("C", "d"));
@@ -269,6 +270,16 @@ public sealed class AnswerTests
     }
 
     [Fact]
+    public void An_error_stays_an_error_in_a_result_of_any_response()
+    {
+        Result<IResult> response = Error.Conflict("C", "d");
+        Result<object> anything = Error.Conflict("C", "d");
+
+        Assert.False(response.IsSuccess);
+        Assert.False(anything.IsSuccess);
+    }
+
+    [Fact]
     public async Task A_filter_sees_the_result_and_can_replace_it()
     {
         var answer = await Send(app => app.MapGet("/x", Result<int> () => 1).AddEndpointFilter(async (context, next) =>
@@ -280,7 +291,7 @@ public sealed class AnswerTests
     [Fact]
     public async Task An_mvc_action_returns_a_result_too()
     {
-        static void Map(WebApplication app) => app.MapControllers();
+        static void Map(IEndpointRouteBuilder app) => app.MapControllers();
 
         Assert.Equal("""{"id":1,"name":"Ada"}""", (await Send(Map, "/mvc/1")).Body);
         Assert.Equal(HttpStatusCode.NotFound, (await Send(Map, "/mvc/0")).Status);

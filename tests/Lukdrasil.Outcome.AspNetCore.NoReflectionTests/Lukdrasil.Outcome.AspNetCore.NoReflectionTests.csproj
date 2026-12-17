@@ -4,6 +4,6 @@
     <JsonSerializerIsReflectionEnabledByDefault>false</JsonSerializerIsReflectionEnabledByDefault>
   </PropertyGroup>
   <ItemGroup>
-    <ProjectReference Include="..\..\src\Lukdrasil.Outcome\Lukdrasil.Outcome.csproj" />
+    <ProjectReference Include="..\..\src\Lukdrasil.Outcome.AspNetCore\Lukdrasil.Outcome.AspNetCore.csproj" />
   </ItemGroup>
 </Project>

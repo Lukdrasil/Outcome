@@ -13,4 +13,11 @@ public static class CreatedAtExtensions
         /// <example><code>service.Create(request).CreatedAt(order => $"/orders/{order.Id}")</code></example>
         public Result<Created<T>> CreatedAt(Func<T, string> address) => result.Map(value => TypedResults.Created(address(value), value));
     }
+
+    extension<T>(Task<Result<T>> task)
+    {
+        /// <inheritdoc cref="CreatedAt{T}(Result{T}, Func{T, string})"/>
+        public async Task<Result<Created<T>>> CreatedAtAsync(Func<T, string> address) =>
+            (await task.ConfigureAwait(false)).CreatedAt(address);
+    }
 }

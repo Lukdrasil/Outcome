@@ -11,7 +11,7 @@ using Microsoft.Extensions.Logging;
 
 using HttpJsonOptions = Microsoft.AspNetCore.Http.Json.JsonOptions;
 
-namespace Lukdrasil.Outcome.Tests;
+namespace Lukdrasil.Outcome.AspNetCore.Tests;
 
 // The library writes a problem itself. ASP.NET writes it when an IProblemDetailsService declines, and the bytes must be the same.
 public sealed class ProblemJsonTests
@@ -287,7 +287,7 @@ public sealed class ProblemJsonTests
         string? failure = null;
         try
         {
-            await ((IResult)(Result<int>)TestApp.UserNotFound).ExecuteAsync(context);
+            await ((Result<int>)TestApp.UserNotFound).ToHttpResult().ExecuteAsync(context);
         }
         catch (Exception exception)
         {
@@ -311,7 +311,7 @@ public sealed class ProblemJsonTests
         DefaultHttpContext context = new() { RequestServices = services.BuildServiceProvider() };
         using MemoryStream body = new();
         context.Response.Body = body;
-        await ((IResult)(Result<int>)error).ExecuteAsync(context);
+        await ((Result<int>)error).ToHttpResult().ExecuteAsync(context);
         return ((context.Response.StatusCode, context.Response.ContentType, Encoding.UTF8.GetString(body.ToArray())), log);
     }
 

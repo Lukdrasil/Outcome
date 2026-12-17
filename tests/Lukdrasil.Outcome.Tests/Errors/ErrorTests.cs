@@ -1,8 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
-using Microsoft.AspNetCore.Http;
-
 namespace Lukdrasil.Outcome.Tests;
 
 public class ErrorTests
@@ -82,16 +80,6 @@ public class ErrorTests
         Assert.Equal($$"""{"Reason":{{json}}}""", JsonSerializer.Serialize(new { Reason = error }));
         Assert.Equal("Ada", JsonSerializer.Deserialize<DoorLocked>(json)!.Owner);
         Assert.Contains("derived", Assert.Throws<NotSupportedException>(() => JsonSerializer.Deserialize<Error>(json)).Message, StringComparison.Ordinal);
-    }
-
-    [Fact]
-    public void An_error_stays_an_error_in_a_result_of_any_response()
-    {
-        Result<IResult> response = Error.Conflict("C", "d");
-        Result<object> anything = Error.Conflict("C", "d");
-
-        Assert.False(response.IsSuccess);
-        Assert.False(anything.IsSuccess);
     }
 
     [Fact]

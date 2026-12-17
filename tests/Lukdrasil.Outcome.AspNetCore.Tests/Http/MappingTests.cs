@@ -5,10 +5,11 @@ using System.Text.Json;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
+using Microsoft.Extensions.DependencyInjection;
 
-using static Lukdrasil.Outcome.Tests.TestApp;
+using static Lukdrasil.Outcome.AspNetCore.Tests.TestApp;
 
-namespace Lukdrasil.Outcome.Tests;
+namespace Lukdrasil.Outcome.AspNetCore.Tests;
 
 public sealed class MappingTests
 {
@@ -16,7 +17,7 @@ public sealed class MappingTests
     public async Task A_status_for_a_base_type_covers_derived_errors_unless_they_have_their_own()
     {
         static void Application(ErrorMappingOptions o) => o.MapStatus<QuotaExceeded>(402).MapStatus<RateLimitError>(420);
-        static void Map(WebApplication app)
+        static void Map(IEndpointRouteBuilder app)
         {
             app.MapGet("/base", Result () => Error.RateLimited("C", "d"));
             app.MapGet("/derived", Result () => new QuotaExceeded(1));
@@ -38,7 +39,7 @@ public sealed class MappingTests
     [Fact]
     public async Task A_nested_group_overrides_its_parent_and_falls_back_to_it()
     {
-        static void Map(WebApplication app)
+        static void Map(IEndpointRouteBuilder app)
         {
             RouteGroupBuilder root = app.MapGroup("").WithErrorMapping(o => o.OnError<Error>(e => TypedResults.Text($"root {e.Code}")));
             RouteGroupBuilder module = root.MapGroup("").WithErrorMapping(
@@ -184,11 +185,11 @@ public sealed class MappingTests
     [Fact]
     public async Task A_mapping_of_the_very_type_wins_over_a_closer_one_of_its_kind()
     {
-        static void Map(WebApplication app) => app.MapGet("/x", Result () => new QuotaExceeded(5))
+        static void Map(IEndpointRouteBuilder app) => app.MapGet("/x", Result () => new QuotaExceeded(5))
             .WithErrorMapping(o => o.MapStatus<RateLimitError>(420).OnError<Error>(e => e.Code == "OTHER" ? TypedResults.Ok() : null));
-        static void Handle(WebApplication app) => app.MapGet("/x", Result () => new QuotaExceeded(5))
+        static void Handle(IEndpointRouteBuilder app) => app.MapGet("/x", Result () => new QuotaExceeded(5))
             .WithErrorMapping(o => o.OnError<RateLimitError>(_ => TypedResults.Text("kind")));
-        static void Customize(WebApplication app) => app.MapGet("/x", Result () => new QuotaExceeded(5))
+        static void Customize(IEndpointRouteBuilder app) => app.MapGet("/x", Result () => new QuotaExceeded(5))
             .WithErrorMapping(o => o.CustomizeProblem<RateLimitError>((_, problem) => problem.Title = "kind"));
 
         Assert.Equal(HttpStatusCode.PaymentRequired, (await Send(Map, application: o => o.MapStatus<QuotaExceeded>(402))).Status);
@@ -201,13 +202,13 @@ public sealed class MappingTests
     [Fact]
     public async Task A_handler_can_answer_with_another_error_and_is_not_asked_again()
     {
-        Assert.Equal(HttpStatusCode.NotFound, (await Get(Result () => UserNotFound, o => o.OnError<Error>(e => e))).Status);
-        Assert.Equal(HttpStatusCode.NotFound, (await Get(Result () => UserNotFound, o => o.OnError<Error>(e => Result.Failure(e)))).Status);
+        Assert.Equal(HttpStatusCode.NotFound, (await Get(Result () => UserNotFound, o => o.OnError<Error>(e => e.ToHttpResult()))).Status);
+        Assert.Equal(HttpStatusCode.NotFound, (await Get(Result () => UserNotFound, o => o.OnError<Error>(e => Result.Failure(e).ToHttpResult()))).Status);
 
         var translated = await Get(Result () => new QuotaExceeded(5), o => o
             .MapStatus<ConflictError>(418)
             .OnError<Error>(_ => TypedResults.Text("never"))
-            .OnError<QuotaExceeded>(e => Error.Conflict("TRANSLATED", "d").With("limit", e.Limit)));
+            .OnError<QuotaExceeded>(e => Error.Conflict("TRANSLATED", "d").With("limit", e.Limit).ToHttpResult()));
         Assert.Equal(418, (int)translated.Status);
         Assert.Equal("TRANSLATED", Json(translated.Body).GetProperty("title").GetString());
         Assert.Equal(5, Json(translated.Body).GetProperty("limit").GetInt32());
@@ -229,7 +230,7 @@ public sealed class MappingTests
         static void Application(ErrorMappingOptions o) => o
             .MapStatus<NotFoundError>(410)
             .OnError<QuotaExceeded>(e => TypedResults.Conflict(e.Limit));
-        static void Map(WebApplication app)
+        static void Map(IEndpointRouteBuilder app)
         {
             app.MapGet("/app", Result () => UserNotFound);
             app.MapGet("/group", Result () => UserNotFound).WithErrorMapping(o => o.MapStatus<NotFoundError>(404));
@@ -244,11 +245,14 @@ public sealed class MappingTests
     [Fact]
     public async Task Outside_an_endpoint_the_mapping_of_the_application_applies()
     {
-        static void Map(WebApplication app) => app.Run(context => ((IResult)UserNotFound).ExecuteAsync(context));
+        DefaultHttpContext context = new()
+        {
+            RequestServices = new ServiceCollection().AddLogging().Configure<ErrorMappingOptions>(o => o.MapStatus<NotFoundError>(410)).BuildServiceProvider(),
+        };
 
-        var answer = await Send(Map, "/no-endpoint", application: o => o.MapStatus<NotFoundError>(410));
+        await UserNotFound.ToHttpResult().ExecuteAsync(context);
 
-        Assert.Equal(HttpStatusCode.Gone, answer.Status);
+        Assert.Equal(HttpStatusCode.Gone, (HttpStatusCode)context.Response.StatusCode);
     }
 
     // A problem went out with 200, and 99 broke the response.
@@ -305,7 +309,7 @@ public sealed class MappingTests
     [MemberData(nameof(PrecedenceRules))]
     public async Task The_strongest_rule_decides_and_OpenAPI_announces_the_same(Precedence rule)
     {
-        void Map(WebApplication app)
+        void Map(IEndpointRouteBuilder app)
         {
             RouteGroupBuilder group = app.MapGroup("");
             if (rule.Group is not null)
@@ -334,7 +338,7 @@ public sealed class MappingTests
     [Fact]
     public async Task An_inner_group_beats_its_outer_group_and_OpenAPI_announces_the_same()
     {
-        static void Map(WebApplication app)
+        static void Map(IEndpointRouteBuilder app)
         {
             RouteGroupBuilder outer = app.MapGroup("").WithErrorMapping(o => o.MapStatus<NotFoundError>(409)).ProducesError<NotFoundError>();
             outer.MapGroup("").WithErrorMapping(o => o.MapStatus<NotFoundError>(410)).MapGet("/x", Result () => UserNotFound);

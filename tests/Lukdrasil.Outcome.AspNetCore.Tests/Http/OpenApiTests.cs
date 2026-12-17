@@ -5,9 +5,9 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.HttpResults;
 using Microsoft.AspNetCore.Routing;
 
-using static Lukdrasil.Outcome.Tests.TestApp;
+using static Lukdrasil.Outcome.AspNetCore.Tests.TestApp;
 
-namespace Lukdrasil.Outcome.Tests;
+namespace Lukdrasil.Outcome.AspNetCore.Tests;
 
 public sealed class OpenApiTests
 {

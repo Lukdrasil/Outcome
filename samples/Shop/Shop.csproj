@@ -1,6 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk.Web">
   <ItemGroup>
     <PackageReference Include="Microsoft.AspNetCore.OpenApi" Version="11.0.1" />
-    <ProjectReference Include="..\..\src\Lukdrasil.Outcome\Lukdrasil.Outcome.csproj" />
+    <ProjectReference Include="..\..\src\Lukdrasil.Outcome.AspNetCore\Lukdrasil.Outcome.AspNetCore.csproj" />
   </ItemGroup>
 </Project>

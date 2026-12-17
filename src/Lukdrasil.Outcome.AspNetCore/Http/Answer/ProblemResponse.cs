@@ -38,7 +38,6 @@ internal static class ProblemResponse
             }
 
             error.WriteDetails(problem.Extensions);
-            error.WriteTo(problem);
         }
 
         mapping.Customize(answered, rules, problem);

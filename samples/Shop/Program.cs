@@ -11,5 +11,5 @@ builder.Services.Configure<ErrorMappingOptions>(o => o.MapStatus<InvalidError>(S
 
 WebApplication app = builder.Build();
 app.MapOpenApi();
-app.MapOrders();
+app.MapGroup("").WithOutcome().MapOrders();
 app.Run();

@@ -1,12 +1,7 @@
 using System.ComponentModel;
 using System.Diagnostics.CodeAnalysis;
-using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Text.Json.Serialization;
-
-using Microsoft.AspNetCore.Builder;
-using Microsoft.AspNetCore.Http;
-using Microsoft.AspNetCore.Http.Metadata;
 
 namespace Lukdrasil.Outcome;
 
@@ -18,7 +13,7 @@ namespace Lukdrasil.Outcome;
 /// <typeparam name="T">The type of the value.</typeparam>
 [Union]
 [JsonConverter(typeof(NotSerializableConverter))]
-public readonly record struct Result<T> : IResult, IEndpointMetadataProvider, IOutcome, Result<T>.IUnionMembers
+public readonly record struct Result<T> : IOutcome, Result<T>.IUnionMembers
 {
     private readonly bool _isSuccess;
     private readonly T? _value;
@@ -269,12 +264,6 @@ public readonly record struct Result<T> : IResult, IEndpointMetadataProvider, IO
 
     /// <inheritdoc/>
     public override string ToString() => _isSuccess ? $"Success({_value})" : $"Failure({ErrorOrDefault})";
-
-    Task IResult.ExecuteAsync(HttpContext httpContext) =>
-        _isSuccess ? HttpAnswer.WriteValueAsync(_value!, httpContext) : HttpAnswer.WriteErrorAsync(ErrorOrDefault, httpContext);
-
-    static void IEndpointMetadataProvider.PopulateMetadata(MethodInfo method, EndpointBuilder builder) =>
-        EndpointDescription.Describe<T>(method, builder);
 
     object? IOutcome.Value => _value;
 

@@ -7,7 +7,7 @@ using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 
-namespace Lukdrasil.Outcome.Tests;
+namespace Lukdrasil.Outcome.AspNetCore.Tests;
 
 // Runs an application in memory and answers one request.
 internal static class TestApp
@@ -33,8 +33,9 @@ internal static class TestApp
         }
     }
 
+    // The endpoints are mapped into a group with WithOutcome(), as an application does once.
     public static async Task<(HttpStatusCode Status, string Body, LogSink Log)> Send(
-        Action<WebApplication> map, string url = "/x", HttpMethod? method = null, Action<ErrorMappingOptions>? application = null)
+        Action<IEndpointRouteBuilder> map, string url = "/x", HttpMethod? method = null, Action<ErrorMappingOptions>? application = null)
     {
         LogSink log = new();
         WebApplicationBuilder builder = WebApplication.CreateBuilder();
@@ -49,7 +50,7 @@ internal static class TestApp
 
         await using WebApplication app = builder.Build();
         app.MapOpenApi();
-        map(app);
+        map(app.MapGroup("").WithOutcome());
         await app.StartAsync();
         using HttpRequestMessage request = new(method ?? HttpMethod.Get, url);
         using HttpResponseMessage response = await app.GetTestClient().SendAsync(request);
@@ -57,7 +58,7 @@ internal static class TestApp
     }
 
     public static Task<(HttpStatusCode Status, string Body, LogSink Log)> Get(Delegate handler, Action<ErrorMappingOptions>? configure = null) =>
-        Send(app => (configure is null ? app : (IEndpointRouteBuilder)app.MapGroup("").WithErrorMapping(configure)).MapGet("/x", handler));
+        Send(app => (configure is null ? app : app.MapGroup("").WithErrorMapping(configure)).MapGet("/x", handler));
 
     public static JsonElement Json(string body) => JsonSerializer.Deserialize<JsonElement>(body);
 }

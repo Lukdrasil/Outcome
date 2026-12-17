@@ -1,7 +1,5 @@
 using Lukdrasil.Outcome;
 
-using Microsoft.AspNetCore.Mvc;
-
 namespace Shop;
 
 public sealed record Order(int Id, string Product, int Quantity, bool IsShipped = false);
@@ -19,14 +17,14 @@ public static class OrderErrors
 public sealed record QuotaExceeded(int Limit)
     : RateLimitError("ORDER.QUOTA_EXCEEDED", $"At most {Limit} pieces per order.")
 {
-    protected override void WriteTo(ProblemDetails problem) => problem.Extensions["limit"] = Limit;
+    protected override void WriteDetails(IDictionary<string, object?> details) => details["limit"] = Limit;
 }
 
 /// <summary>Not found for good: 410 instead of the 404 of its kind.</summary>
 [ErrorStatus(StatusCodes.Status410Gone)]
 public sealed record Discontinued(string Replacement) : NotFoundError("PRODUCT.DISCONTINUED", "No longer sold.")
 {
-    protected override void WriteTo(ProblemDetails problem) => problem.Extensions["replacement"] = Replacement;
+    protected override void WriteDetails(IDictionary<string, object?> details) => details["replacement"] = Replacement;
 }
 
 /// <summary>The client must not learn that the order exists. The log says what happened.</summary>

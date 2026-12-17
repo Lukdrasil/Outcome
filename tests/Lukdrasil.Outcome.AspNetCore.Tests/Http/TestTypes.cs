@@ -2,7 +2,7 @@ using System.Text.Json.Serialization;
 
 using Microsoft.AspNetCore.Mvc;
 
-namespace Lukdrasil.Outcome.Tests;
+namespace Lukdrasil.Outcome.AspNetCore.Tests;
 
 public sealed record User(int Id, string Name);
 
@@ -11,7 +11,7 @@ public sealed record QuotaExceeded(int Limit) : RateLimitError("QUOTA.EXCEEDED",
 [ErrorStatus(410)]
 public record Discontinued(string Replacement) : NotFoundError("PRODUCT.DISCONTINUED", "No longer sold.")
 {
-    protected override void WriteTo(ProblemDetails problem) => problem.Extensions["replacement"] = Replacement;
+    protected override void WriteDetails(IDictionary<string, object?> details) => details["replacement"] = Replacement;
 }
 
 public sealed record Recalled() : Discontinued("none");
@@ -19,7 +19,7 @@ public sealed record Recalled() : Discontinued("none");
 [ErrorStatus(502)]
 public sealed record BankDown(string Host) : UnavailableError("BANK.DOWN", "d")
 {
-    protected override void WriteTo(ProblemDetails problem) => problem.Extensions["host"] = Host;
+    protected override void WriteDetails(IDictionary<string, object?> details) => details["host"] = Host;
 }
 
 [ErrorStatus(99)]
@@ -48,7 +48,7 @@ public sealed record Endless(int Number) : ConflictError("C", "endless secret")
 
 public sealed record WritesStatus() : ConflictError("C", "d")
 {
-    protected override void WriteTo(ProblemDetails problem) => problem.Status = 418;
+    protected override void WriteDetails(IDictionary<string, object?> details) => details["status"] = 418;
 }
 
 public sealed record Expired(string Until) : ConflictError("COUPON.EXPIRED", "No longer valid.")
@@ -74,9 +74,9 @@ public sealed record Circle(int Radius) : Shape;
 public sealed class UsersController : ControllerBase
 {
     [HttpGet("/mvc/{id:int}")]
-    public Result<User> Find(int id) =>
-        id > 0 ? new User(id, "Ada") : Error.NotFound("USER.NOT_FOUND", "No such user.");
+    public ResultHttpResult<User> Find(int id) =>
+        (id > 0 ? new User(id, "Ada") : (Result<User>)Error.NotFound("USER.NOT_FOUND", "No such user.")).ToHttpResult();
 
     [HttpGet("/mvc/error")]
-    public Error Fail() => Error.Conflict("C", "d");
+    public ErrorHttpResult Fail() => Error.Conflict("C", "d").ToHttpResult();
 }

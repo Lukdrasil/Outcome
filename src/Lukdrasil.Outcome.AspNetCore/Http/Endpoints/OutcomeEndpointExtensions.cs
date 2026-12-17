@@ -16,6 +16,7 @@ public static class OutcomeEndpointExtensions
     {
         ArgumentNullException.ThrowIfNull(builder);
         builder.Add(OutcomeEndpoint.Answer);
+        builder.Finally(OutcomeEndpoint.RemoveResultAsBody);
         return builder;
     }
 }

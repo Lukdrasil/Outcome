@@ -2,9 +2,9 @@ using System.Net;
 
 using Microsoft.AspNetCore.Http;
 
-using static Lukdrasil.Outcome.Tests.TestApp;
+using static Lukdrasil.Outcome.AspNetCore.Tests.TestApp;
 
-namespace Lukdrasil.Outcome.Tests;
+namespace Lukdrasil.Outcome.AspNetCore.Tests;
 
 public sealed class PublicErrorTests
 {

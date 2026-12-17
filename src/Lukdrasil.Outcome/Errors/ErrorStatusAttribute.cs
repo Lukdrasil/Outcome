@@ -2,7 +2,7 @@ namespace Lukdrasil.Outcome;
 
 /// <summary>
 /// The status errors of this type, and types derived from it, answer with. Only needed when the one of their kind does not fit.
-/// <see cref="ErrorMappingOptions.MapStatus"/> for this very type overrides it; for its kind it does not.
+/// <c>ErrorMappingOptions.MapStatus</c> of Lukdrasil.Outcome.AspNetCore for this very type overrides it; for its kind it does not.
 /// </summary>
 /// <param name="statusCode">The status code, 400 to 599. Another one fails the first answer or OpenAPI description of the type.</param>
 /// <example><code>[ErrorStatus(410)] public sealed record Discontinued() : NotFoundError("PRODUCT.DISCONTINUED", "No longer sold.");</code></example>

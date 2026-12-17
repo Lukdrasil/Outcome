@@ -9,15 +9,15 @@ namespace Lukdrasil.Outcome.Benchmarks;
 [MemoryDiagnoser]
 public class HttpBenchmarks
 {
-    private readonly IResult _value = Result.Success(new User(1, "Ada"));
-    private readonly IResult _notFound = (Result<User>)Error.NotFound("USER.NOT_FOUND", "No such user.");
-    private readonly IResult _userNotFound = (Result<User>)new UserNotFound(1);
-    private readonly IResult _validation = (Result<User>)Error.Validation(
-        [new("name", "Required.", "NAME.REQUIRED"), new("name", "Too short."), new("age", "Must be positive.")]);
-    private readonly IResult _validationWithoutCodes = (Result<User>)Error.Validation(
-        [new("name", "Required."), new("name", "Too short."), new("age", "Must be positive.")]);
-    private readonly IResult _hidden = (Result<User>)new OtherTenant("acme");
-    private readonly IResult _failure = (Result<User>)Error.Failure("DB.DOWN", "db01.internal refused");
+    private readonly IResult _value = Result.Success(new User(1, "Ada")).ToHttpResult();
+    private readonly IResult _notFound = ((Result<User>)Error.NotFound("USER.NOT_FOUND", "No such user.")).ToHttpResult();
+    private readonly IResult _userNotFound = ((Result<User>)new UserNotFound(1)).ToHttpResult();
+    private readonly IResult _validation = ((Result<User>)Error.Validation(
+        [new("name", "Required.", "NAME.REQUIRED"), new("name", "Too short."), new("age", "Must be positive.")])).ToHttpResult();
+    private readonly IResult _validationWithoutCodes = ((Result<User>)Error.Validation(
+        [new("name", "Required."), new("name", "Too short."), new("age", "Must be positive.")])).ToHttpResult();
+    private readonly IResult _hidden = ((Result<User>)new OtherTenant("acme")).ToHttpResult();
+    private readonly IResult _failure = ((Result<User>)Error.Failure("DB.DOWN", "db01.internal refused")).ToHttpResult();
 
     private HttpContext _plain = null!;
     private HttpContext _inGroups = null!;

@@ -5,7 +5,6 @@ using System.Text.Json.Serialization.Metadata;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.Metadata;
-using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 
@@ -18,7 +17,7 @@ internal static class OutcomeEndpoint
 {
     public static void Answer(EndpointBuilder endpoint)
     {
-        if (endpoint.Metadata.OfType<MethodInfo>().FirstOrDefault() is not { } method || ResultType(method.ReturnType) is not { } declared)
+        if (Handler(endpoint) is not { } method || ResultType(method.ReturnType) is not { } declared)
         {
             return;
         }
@@ -41,6 +40,26 @@ internal static class OutcomeEndpoint
         });
     }
 
+    // What ASP.NET infers from the declared type says the result itself is the body. It is added when the request delegate is made, after the
+    // conventions, so this runs as the last one.
+    public static void RemoveResultAsBody(EndpointBuilder endpoint)
+    {
+        if (Handler(endpoint) is not { } method || ResultType(method.ReturnType) is not { } declared)
+        {
+            return;
+        }
+
+        for (int i = endpoint.Metadata.Count - 1; i >= 0; i--)
+        {
+            if (endpoint.Metadata[i] is IProducesResponseTypeMetadata produces && produces.Type == declared)
+            {
+                endpoint.Metadata.RemoveAt(i);
+            }
+        }
+    }
+
+    private static MethodInfo? Handler(EndpointBuilder endpoint) => endpoint.Metadata.OfType<MethodInfo>().FirstOrDefault();
+
     // Result, Result<T> or an error, also of a Task or a ValueTask.
     private static Type? ResultType(Type returned)
     {
@@ -61,23 +80,8 @@ internal static class OutcomeEndpoint
         : declared.IsGenericType && declared.GetGenericTypeDefinition() == typeof(Result<>) ? declared.GetGenericArguments()[0]
         : null;
 
-    // What ASP.NET infers from the declared type says the result itself is the body.
     private static void Describe(Type declared, MethodInfo method, EndpointBuilder endpoint)
     {
-        for (int i = endpoint.Metadata.Count - 1; i >= 0; i--)
-        {
-            if (endpoint.Metadata[i] is IProducesResponseTypeMetadata produces && produces.Type == declared)
-            {
-                endpoint.Metadata.RemoveAt(i);
-            }
-        }
-
-        // A result that is an IEndpointMetadataProvider has described itself already.
-        if (endpoint.Metadata.Any(item => item is ProducesDefaultResponseTypeAttribute))
-        {
-            return;
-        }
-
         if (ValueType(declared) is { } value)
         {
             EndpointDescription.Describe(value, method, endpoint);

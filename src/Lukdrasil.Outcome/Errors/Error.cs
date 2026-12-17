@@ -1,14 +1,8 @@
 using System.Collections.ObjectModel;
 using System.ComponentModel;
-using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.Json.Serialization;
-
-using Microsoft.AspNetCore.Builder;
-using Microsoft.AspNetCore.Http;
-using Microsoft.AspNetCore.Http.Metadata;
-using Microsoft.AspNetCore.Mvc;
 
 namespace Lukdrasil.Outcome;
 
@@ -25,7 +19,7 @@ namespace Lukdrasil.Outcome;
 /// <param name="Description">Human-readable description.</param>
 [Union]
 [JsonConverter(typeof(ErrorConverter))]
-public closed record Error(string Code, string Description) : IResult, IEndpointMetadataProvider, Error.IUnionMembers
+public closed record Error(string Code, string Description) : Error.IUnionMembers
 {
     // The error of default(Result): a result nobody assigned must never read as a success.
     internal static readonly Error Uninitialized =
@@ -40,15 +34,6 @@ public closed record Error(string Code, string Description) : IResult, IEndpoint
     /// </summary>
     /// <example><code>protected override Error PublicError => OrderErrors.NotFound;</code></example>
     protected internal virtual Error PublicError => this;
-
-    /// <summary>
-    /// Adds data of this error to its response. Not called for a 5xx, which tells the client the code only. The status cannot be changed here:
-    /// use <see cref="ErrorStatusAttribute"/>.
-    /// </summary>
-    /// <example><code>protected override void WriteTo(ProblemDetails problem) => problem.Extensions["limit"] = Limit;</code></example>
-    protected internal virtual void WriteTo(ProblemDetails problem)
-    {
-    }
 
     /// <summary>
     /// Adds data of this error to its response, after the data of <see cref="With"/> and before a customization of the problem. Not called for
@@ -199,10 +184,6 @@ public closed record Error(string Code, string Description) : IResult, IEndpoint
 
         return true;
     }
-
-    Task IResult.ExecuteAsync(HttpContext httpContext) => HttpAnswer.WriteErrorAsync(this, httpContext);
-
-    static void IEndpointMetadataProvider.PopulateMetadata(MethodInfo method, EndpointBuilder builder) => EndpointDescription.DescribeProblem(builder);
 
     object? IUnionMembers.Value => this;
 

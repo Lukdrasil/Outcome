@@ -1,10 +1,10 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
-    <Description>Result and Error types for .NET 11 as C# unions. Return a value or an error; a minimal API endpoint can return the same result, and it becomes the HTTP response.</Description>
+    <Description>Result and Error types for .NET 11 as C# unions. Return a value or an error. No ASP.NET Core: Lukdrasil.Outcome.AspNetCore turns a result into the HTTP response.</Description>
     <IsAotCompatible>true</IsAotCompatible>
-    <PackageTags>result;error;union;validation;minimal-api;problem-details;openapi;aspnetcore</PackageTags>
+    <PackageTags>result;error;union;validation</PackageTags>
   </PropertyGroup>
   <ItemGroup>
-    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <InternalsVisibleTo Include="Lukdrasil.Outcome.AspNetCore" />
   </ItemGroup>
 </Project>
