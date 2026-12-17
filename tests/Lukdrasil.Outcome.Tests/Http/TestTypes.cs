@@ -51,6 +51,16 @@ public sealed record WritesStatus() : ConflictError("C", "d")
     protected override void WriteTo(ProblemDetails problem) => problem.Status = 418;
 }
 
+public sealed record Expired(string Until) : ConflictError("COUPON.EXPIRED", "No longer valid.")
+{
+    protected override void WriteDetails(IDictionary<string, object?> details) => details["until"] = Until;
+}
+
+public sealed record WritesTitle() : ConflictError("C", "d")
+{
+    protected override void WriteDetails(IDictionary<string, object?> details) => details["Title"] = "mine";
+}
+
 public sealed record HiddenInput() : InvalidError("INPUT.HIDDEN", "d")
 {
     protected override Error PublicError => Error.NotFound("ORDER.NOT_FOUND", "No such order.");
