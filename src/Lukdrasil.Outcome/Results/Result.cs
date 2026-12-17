@@ -14,6 +14,9 @@ namespace Lukdrasil.Outcome;
 [JsonConverter(typeof(NotSerializableConverter))]
 public readonly record struct Result : IOutcome, Result.IUnionMembers
 {
+    // The value of a success read as an object: boxed once, not for every success.
+    private static readonly object _unit = default(Unit);
+
     private readonly bool _isSuccess;
     private readonly Error? _error;
 
@@ -302,11 +305,11 @@ public readonly record struct Result : IOutcome, Result.IUnionMembers
     /// <inheritdoc/>
     public override string ToString() => _isSuccess ? "Success" : $"Failure({ErrorOrDefault})";
 
-    object? IOutcome.Value => default(Unit);
+    object? IOutcome.Value => _unit;
 
     Error IOutcome.Error => ErrorOrDefault;
 
-    object? IUnionMembers.Value => _isSuccess ? default(Unit) : ErrorOrDefault;
+    object? IUnionMembers.Value => _isSuccess ? _unit : ErrorOrDefault;
 
     bool IUnionMembers.TryGetValue(out Unit value)
     {
