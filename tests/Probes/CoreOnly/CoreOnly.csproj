@@ -1,0 +1,6 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Not in the solution: it must not compile. CoreOnlyTests builds it and expects HttpContext to be missing. -->
+  <ItemGroup>
+    <ProjectReference Include="..\..\..\src\Lukdrasil.Outcome\Lukdrasil.Outcome.csproj" />
+  </ItemGroup>
+</Project>
