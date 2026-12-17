@@ -50,10 +50,20 @@ public closed record Error(string Code, string Description) : IResult, IEndpoint
     {
     }
 
+    /// <summary>
+    /// Adds data of this error to its response, after the data of <see cref="With"/> and before a customization of the problem. Not called for
+    /// a 5xx, which tells the client the code only.
+    /// </summary>
+    /// <param name="details">The data of the response. A name of a member of the response, for example <c>status</c>, is refused.</param>
+    /// <example><code>protected override void WriteDetails(IDictionary&lt;string, object?&gt; details) => details["limit"] = Limit;</code></example>
+    protected internal virtual void WriteDetails(IDictionary<string, object?> details)
+    {
+    }
+
     /// <summary>Adds data for the client. The response carries it under this name.</summary>
     /// <exception cref="ArgumentException">The problem response has a member of that name in any case, for example <c>status</c> or <c>Status</c>.</exception>
     /// <example><code>return Error.RateLimited("ORDER.QUOTA", "Too many pieces.").With("limit", 10);</code></example>
-    public Error With(string name, object? value) => ProblemResponse.IsMember(name)
+    public Error With(string name, object? value) => ProblemMembers.Contains(name)
         ? throw new ArgumentException($"'{name}' is a member of the problem response. Use another name.", nameof(name))
         : this with { Details = new Dictionary<string, object?>(Details, StringComparer.Ordinal) { [name] = value }.AsReadOnly() };
 

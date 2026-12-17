@@ -108,6 +108,7 @@ public sealed class MappingTests
             () => Get(Result () => UserNotFound, o => o.CustomizeProblem<Error>((_, problem) => problem.Extensions["status"] = "gone")));
         await Assert.ThrowsAsync<InvalidOperationException>(() => Get(Result () => Error.Validation([new("name", "Required.", "NAME.REQUIRED")]),
             o => o.CustomizeProblem<Error>((_, problem) => problem.Extensions["errorCodes"] = "mine")));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => Get(Result () => new WritesTitle()));
     }
 
     [Fact]
@@ -123,6 +124,36 @@ public sealed class MappingTests
         var down = await Get(Result () => new BankDown("bank01"));
         Assert.Equal(HttpStatusCode.BadGateway, down.Status);
         Assert.DoesNotContain("bank01", down.Body, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task An_error_writes_its_details_without_naming_a_problem()
+    {
+        var answer = await Get(Result () => new Expired("2026-12-31"));
+
+        Assert.Equal(HttpStatusCode.Conflict, answer.Status);
+        Assert.Equal("2026-12-31", Json(answer.Body).GetProperty("until").GetString());
+    }
+
+    [Fact]
+    public async Task A_server_error_does_not_write_its_details()
+    {
+        var answer = await Get(Result () => new Expired("2026-12-31"), o => o.MapStatus<Expired>(503));
+
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, answer.Status);
+        Assert.DoesNotContain("2026-12-31", answer.Body, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Details_of_an_error_come_after_its_With_data_and_before_a_customization()
+    {
+        Error expired = new Expired("2026-12-31").With("until", "with");
+
+        var written = await Get(Result () => expired);
+        var customized = await Get(Result () => expired, o => o.CustomizeProblem<Expired>((_, problem) => problem.Extensions["until"] = "customized"));
+
+        Assert.Equal("2026-12-31", Json(written.Body).GetProperty("until").GetString());
+        Assert.Equal("customized", Json(customized.Body).GetProperty("until").GetString());
     }
 
     [Fact]

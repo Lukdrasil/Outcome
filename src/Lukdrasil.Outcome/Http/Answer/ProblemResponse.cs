@@ -1,4 +1,3 @@
-using System.Collections.Frozen;
 using System.Runtime.InteropServices;
 
 using Microsoft.AspNetCore.Http;
@@ -10,15 +9,6 @@ namespace Lukdrasil.Outcome;
 // The body of an error response.
 internal static class ProblemResponse
 {
-    /// <summary>The member of a validation problem with the codes of the fields.</summary>
-    private const string ErrorCodes = "errorCodes";
-
-    private static readonly FrozenSet<string> _members =
-        FrozenSet.Create(StringComparer.OrdinalIgnoreCase, "type", "title", "status", "detail", "instance", "errors", ErrorCodes);
-
-    /// <summary>Whether the response has a member of this name. Data under such a name would appear in the JSON twice.</summary>
-    public static bool IsMember(string name) => _members.Contains(name);
-
     /// <summary>What we say about our own failure may name hosts, paths or tables. It belongs to the log.</summary>
     public static bool IsSecret(int status) => status >= StatusCodes.Status500InternalServerError;
 
@@ -47,6 +37,7 @@ internal static class ProblemResponse
                 }
             }
 
+            error.WriteDetails(problem.Extensions);
             error.WriteTo(problem);
         }
 
@@ -56,7 +47,7 @@ internal static class ProblemResponse
         // After the check, which takes every member in the data for a mistake.
         if (codes is { Count: > 0 })
         {
-            (problem.Extensions ??= new Dictionary<string, object?>(StringComparer.Ordinal))[ErrorCodes] = codes;
+            (problem.Extensions ??= new Dictionary<string, object?>(StringComparer.Ordinal))[ProblemMembers.ErrorCodes] = codes;
         }
 
         return problem;
@@ -90,7 +81,7 @@ internal static class ProblemResponse
 
     private static void CheckName(string name, Error error)
     {
-        if (IsMember(name))
+        if (ProblemMembers.Contains(name))
         {
             throw new InvalidOperationException($"The problem of {error.Code} has data named '{name}', which is a member of the response. Use another name.");
         }
