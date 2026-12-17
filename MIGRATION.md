@@ -1,6 +1,8 @@
 # Migrating to Lukdrasil.Outcome
 
-From `Lukdrasil.Error`, `Lukdrasil.Result` and `Lukdrasil.Validation`. The three packages become one, for .NET 11 only.
+From `Lukdrasil.Error`, `Lukdrasil.Result` and `Lukdrasil.Validation`. The three packages become `Lukdrasil.Outcome`, for .NET 11 only, and
+`Lukdrasil.Outcome.AspNetCore` for the projects that map endpoints. Already on Lukdrasil.Outcome 0.0.1? See
+[From 0.0.1 to 0.1.0](#from-001-to-010).
 
 The guide was checked on two real applications with 12 000 and 7 600 tests. The script did most of the edits; the compiler found nearly all
 of the rest. Neither application used `Lukdrasil.Validation`, so that part was checked on small examples only.
@@ -11,12 +13,14 @@ of the rest. Neither application used `Lukdrasil.Validation`, so that part was c
 - [What the script leaves to you](#what-the-script-leaves-to-you)
 - [Tests](#tests)
 - [What changes for clients and logs](#what-changes-for-clients-and-logs)
+- [From 0.0.1 to 0.1.0](#from-001-to-010)
 
 ## Order of work
 
 1. Move the application to .NET 11. Start from a clean checkout, so that you can throw the result away and run the script again.
 2. In `Directory.Packages.props` replace the old packages (with `Lukdrasil.Validation.Fluent` there are four) with `Lukdrasil.Outcome`. Without that file, correct the
-   version in each project after the script has run.
+   version in each project after the script has run. Then add `Lukdrasil.Outcome.AspNetCore` to the projects that map endpoints and to the
+   host, and in the host map them into one group: `RouteGroupBuilder api = app.MapGroup("").WithOutcome();`.
 3. List the types you use as the second argument of `Result<T, TError>`:
 
    ```
@@ -54,8 +58,8 @@ of the rest. Neither application used `Lukdrasil.Validation`, so that part was c
 | `new Error(c, ErrorSeverity.Error, d)` | `Error.Failure(c, d)` |
 | `new Error(code, error.Severity, text)` | `error with { Code = code, Description = text }` |
 | `ValidationResult<T>`, `ExtendedError` | `Result<T>` with `Error.Validation(...)` |
-| `result.ToHttpResult()` | `result` |
-| `error.ToProblemDetails()` | `return error;`, also from a handler that returns `IResult` |
+| `result.ToHttpResult()` | `result`, from an endpoint of a group with `WithOutcome()`. Where the handler returns `IResult`, `result.ToHttpResult()` |
+| `error.ToProblemDetails()` | `return error;`, from an endpoint of a group with `WithOutcome()`. Where the handler returns `IResult`, `error.ToHttpResult()` |
 
 The status comes from the type of the error now, not from a `State` next to it.
 
@@ -200,4 +204,32 @@ And always:
 - A success with `null` answers 204.
 - `Error.ToString()` starts with the type and has no severity: `FailureError { Code = …, Description = … }`. Look for it in stored audit
   records, alerts and log queries.
-- OpenAPI has a `default` problem response on every minimal API endpoint that returns a result. Generated clients may change.
+- OpenAPI has a `default` problem response on every endpoint of a `WithOutcome()` group that returns a result. Generated clients may change.
+
+## From 0.0.1 to 0.1.0
+
+The package is split in two. `Lukdrasil.Outcome` no longer references ASP.NET Core, so `Result`, `Result<T>` and `Error` are no longer
+`IResult`. `Lukdrasil.Outcome.AspNetCore` turns them into responses. What a client gets does not change. [ADR 0003](docs/adr/0003-aspnetcore-in-a-package-of-its-own.md)
+says why.
+
+1. Keep `Lukdrasil.Outcome` in the projects that only return results. Give the projects that map endpoints, and the host,
+   `Lukdrasil.Outcome.AspNetCore` 0.1.0. It brings the core.
+2. In the host, map every endpoint into one group: `RouteGroupBuilder api = app.MapGroup("").WithOutcome();`, and hand `api` to the modules.
+3. Build, and fix what the compiler reports with the table below.
+4. With Native AOT, start the application. Each missing line of the `JsonSerializerContext` fails with a message that names it.
+
+| 0.0.1 | 0.1.0 |
+| --- | --- |
+| `Lukdrasil.Outcome` in a project that maps endpoints, or in the host | `Lukdrasil.Outcome.AspNetCore` |
+| an endpoint that returns a result or an error answers with it and describes it to OpenAPI, wherever it is mapped | the same in a group with `WithOutcome()`. Outside one, the request fails with an exception that names `WithOutcome()` |
+| `Result`, `Result<T>` and `Error` implement `IResult` and `IEndpointMetadataProvider` | they do not. `ToHttpResult()` returns a `ResultHttpResult<T>`, a `ResultHttpResult<Unit>` or an `ErrorHttpResult`, which do |
+| `IResult () => result`, `IResult () => error` | `IResult () => result.ToHttpResult()`, `IResult () => error.ToHttpResult()` |
+| an MVC action that returns `Result<User>` | one that returns `ResultHttpResult<User>`: `result.ToHttpResult()` |
+| `OnError<QuotaExceeded>(e => Error.Forbidden(...))` | `OnError<QuotaExceeded>(e => Error.Forbidden(...).ToHttpResult())` |
+| `((IResult)error).ExecuteAsync(context)`, in a middleware | `error.ToHttpResult().ExecuteAsync(context)` |
+| `protected override void WriteTo(ProblemDetails problem) => problem.Extensions["limit"] = Limit;` | `protected override void WriteDetails(IDictionary<string, object?> details) => details["limit"] = Limit;`. Same rules: not called for a 5xx, after the data of `With`, before `CustomizeProblem`, a member name such as `status` throws |
+| `WriteTo` that changes `problem.Title`, `Type` or `Instance` | `CustomizeProblem<TError>((error, problem) => problem.Title = ...)` in the error mapping |
+| `ResultTaskExtensions.CreatedAtAsync(task, address)` | `CreatedAtExtensions.CreatedAtAsync(task, address)`, in the extension. Called as `task.CreatedAtAsync(address)`, nothing changes |
+| `[ErrorStatus]`, `ErrorMappingOptions`, `WithErrorMapping`, `ProducesError`, `CreatedAt`, `CreatedAtAsync` in one package | `[ErrorStatus]` in the core, the others in the extension. The namespace stays `Lukdrasil.Outcome` |
+| Native AOT: nothing for the result types an endpoint declares | `[JsonSerializable(typeof(Result<User>))]` for each, `Result`, `Result<Created<User>>` and an error type an endpoint declares included. Without it building the endpoints fails, and the message names the line. An endpoint that returns `ToHttpResult()` needs none |
+| serializing a result: "Return it from an endpoint as it is" | the message names `WithOutcome()` and `ToHttpResult()` |

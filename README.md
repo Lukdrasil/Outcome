@@ -2,15 +2,27 @@
 
 Return a value or an error. An endpoint can return the same result, and it becomes the HTTP response.
 
-For .NET 11. The result types are C# unions and implement `IResult`, so there is nothing to register and nothing to convert.
+For .NET 11. The result types are C# unions.
+
+## Packages
+
+| Package | Reference it from | Brings |
+| --- | --- | --- |
+| `Lukdrasil.Outcome` | every project that returns results: domain, contracts, application | `Result`, `Result<T>`, `Error`, `[ErrorStatus]` |
+| `Lukdrasil.Outcome.AspNetCore` | projects that map endpoints, and the host | `WithOutcome`, `ToHttpResult`, `WithErrorMapping`, `ProducesError`, `CreatedAt` |
 
 ```
 dotnet add package Lukdrasil.Outcome
+dotnet add package Lukdrasil.Outcome.AspNetCore
 ```
+
+The core references no ASP.NET Core, so a project that references only the core cannot name `HttpContext` or `ProblemDetails`. Both
+packages use the namespace `Lukdrasil.Outcome` and share a version: the extension takes exactly its own version of the core.
 
 ## Quick start
 
 ```csharp
+// The domain, with Lukdrasil.Outcome
 public static class UserErrors
 {
     public static readonly Error NotFound = Error.NotFound("USER.NOT_FOUND", "No such user.");
@@ -20,9 +32,16 @@ public static class UserErrors
 public async Task<Result<User>> GetAsync(Guid id, CancellationToken ct) =>
     await db.Users.FindAsync([id], ct) is { } user ? user : UserErrors.NotFound;
 
+// The host, with Lukdrasil.Outcome.AspNetCore: once, and every module maps into this group.
+RouteGroupBuilder api = app.MapGroup("").WithOutcome();
+
 // The endpoint is the service call.
-app.MapGet("/users/{id}", (Guid id, UserService service, CancellationToken ct) => service.GetAsync(id, ct));
+api.MapGet("/users/{id}", (Guid id, UserService service, CancellationToken ct) => service.GetAsync(id, ct));
 ```
+
+`WithOutcome()` makes each endpoint of the group that returns a result or an error answer with it. Other endpoints stay as they are. Only the
+host calls it. A module's endpoint project references the extension for `ProducesError`, `WithErrorMapping` and `CreatedAt`, and maps into
+the group the host gives it. An endpoint outside such a group cannot write a result: the request fails with an exception that names `WithOutcome()`.
 
 | The handler returns | Response |
 | --- | --- |
@@ -33,10 +52,28 @@ app.MapGet("/users/{id}", (Guid id, UserService service, CancellationToken ct) =
 | an `Error` | problem details with the status of its type |
 | `Error.Validation(...)` | the same, with `errors` per field |
 
-OpenAPI needs no call either: the success response follows from the return type, and every minimal API endpoint that returns a result or an
+OpenAPI needs no call either: the success response follows from the return type, and every endpoint of the group that returns a result or an
 error documents a problem as its `default` response. Where a client needs the exact status, add `.ProducesError<NotFoundError>()`.
 
-MVC actions can return results as well. There OpenAPI does not read the `default` response from a return type, so add it once for all of them:
+### Where an `IResult` is needed
+
+`ToHttpResult()` turns a `Result<T>` into a `ResultHttpResult<T>`, a `Result` into a `ResultHttpResult<Unit>` and an `Error` into an
+`ErrorHttpResult`. Each is an `IResult` that answers as in the table, so it works without `WithOutcome()`. Declared as the return type, it
+describes itself to OpenAPI as a result does. Use it in a handler declared to return `IResult`, in `OnError` (see below), and in MVC:
+
+```csharp
+api.MapGet("/users/{id}", async Task<IResult> (Guid id, UserService service, CancellationToken ct) =>
+    (await service.GetAsync(id, ct)).ToHttpResult());
+
+public sealed class UsersController(UserService service) : ControllerBase
+{
+    [HttpGet("/users/{id}")]
+    public async Task<ResultHttpResult<User>> Get(Guid id, CancellationToken ct) => (await service.GetAsync(id, ct)).ToHttpResult();
+}
+```
+
+MVC has no filter for results: an action returns `ToHttpResult()`. There OpenAPI does not read the `default` response from a return type,
+so add it once for all actions:
 
 ```csharp
 builder.Services.AddControllers(o => o.Filters.Add(new ProducesDefaultResponseTypeAttribute(typeof(ProblemDetails))));
@@ -99,7 +136,7 @@ public Task<Result> CancelAsync(int id) => FindAsync(id)
     .BindAsync(order => repository.DeleteAsync(order.Id));
 
 // 201 with the address of the new order
-app.MapPost("/orders", (PlaceOrder request, OrderService service) =>
+api.MapPost("/orders", (PlaceOrder request, OrderService service) =>
     service.PlaceAsync(request).CreatedAtAsync(order => $"/orders/{order.Id}"));
 ```
 
@@ -149,7 +186,7 @@ Data for the client goes next to the code. Like the description, it stays out of
 return Error.RateLimited("ORDER.QUOTA", "Too many pieces.").With("limit", 10);
 ```
 
-The names of problem details members (`type`, `title`, `status`, `detail`, `instance`, `errors`, `errorCodes`) are taken in any case, so `Status` is too; `With` throws for them, and so does the response when `WriteTo` or `CustomizeProblem` adds data under one of them.
+The names of problem details members (`type`, `title`, `status`, `detail`, `instance`, `errors`, `errorCodes`) are taken in any case, so `Status` is too; `With` throws for them, and so does the response when `WriteDetails` or `CustomizeProblem` adds data under one of them.
 
 Validation:
 
@@ -195,15 +232,15 @@ public sealed record QuotaExceeded(int Limit)
     : RateLimitError("ORDER.QUOTA_EXCEEDED", $"At most {Limit} pieces per order.");
 ```
 
-The error can also say what the client gets. All three are optional:
+The error can also say what the client gets. All three are optional, and all three work in a project that references only the core:
 
 ```csharp
 // another status
-[ErrorStatus(StatusCodes.Status410Gone)]
+[ErrorStatus(410)]
 public sealed record Discontinued(string Replacement) : NotFoundError("PRODUCT.DISCONTINUED", "No longer sold.")
 {
-    // more data
-    protected override void WriteTo(ProblemDetails problem) => problem.Extensions["replacement"] = Replacement;
+    // more data: after that of With, and not for a 5xx
+    protected override void WriteDetails(IDictionary<string, object?> details) => details["replacement"] = Replacement;
 }
 
 public sealed record OtherCustomersOrder(int Id) : ForbiddenError("ORDER.OTHER_CUSTOMER", $"Order {Id} belongs to somebody else.")
@@ -213,7 +250,8 @@ public sealed record OtherCustomersOrder(int Id) : ForbiddenError("ORDER.OTHER_C
 }
 ```
 
-A property of your error never reaches the client by itself.
+A property of your error never reaches the client by itself. `WriteDetails` adds data only. To change the `title` or `type` of the problem, use
+`CustomizeProblem` (below).
 
 ## Changing how errors are answered
 
@@ -224,19 +262,19 @@ For rules that concern more than one error, or an error of somebody else. The sa
 builder.Services.Configure<ErrorMappingOptions>(o => o.MapStatus<InvalidError>(422));
 
 // a group, or a single endpoint
-app.MapGroup("/orders").WithErrorMapping(o => o
+api.MapGroup("/orders").WithErrorMapping(o => o
     .CustomizeProblem<ConflictError>((error, problem) => problem.Extensions["help"] = "https://example.com/conflicts")
     .OnError<QuotaExceeded>(error => TypedResults.Text($"At most {error.Limit} pieces.", statusCode: 429)));
 ```
 
 The rules of an endpoint are read at its first error and kept, so set them before the application starts. An error answered outside an
-endpoint, for example by a middleware, follows the rules of the application.
+endpoint, for example by a middleware with `error.ToHttpResult().ExecuteAsync(context)`, follows the rules of the application.
 
 | To | Use |
 | --- | --- |
 | answer an error with another status | `MapStatus<TError>` |
 | add data to the problem, or change its title | `CustomizeProblem<TError>` |
-| answer with another error | `OnError<TError>` that returns the error |
+| answer with another error | `OnError<TError>` that returns `error.ToHttpResult()` |
 | replace the whole response | `OnError<TError>`; return `null` to pass the error on |
 
 The status comes from the first of these that has one:
@@ -246,18 +284,18 @@ The status comes from the first of these that has one:
 3. `MapStatus` for its kind: `MapStatus<ConflictError>(400)` answers 400 to a `LockedError` too
 4. the table above
 
-Nothing else changes it, so OpenAPI and the response agree as long as `ProducesError` names the right type (see below). `CustomizeProblem` and `WriteTo` throw when they set `problem.Status`. Where the
+Nothing else changes it, so OpenAPI and the response agree as long as `ProducesError` names the right type (see below). `CustomizeProblem` throws when it sets `problem.Status`, and `WriteDetails` when it adds `status`. Where the
 status depends on the data, answer with another error:
 
 ```csharp
-.OnError<QuotaExceeded>(error => error.Limit == 0 ? Error.Forbidden("ORDER.CLOSED", "No orders today.") : null)
+.OnError<QuotaExceeded>(error => error.Limit == 0 ? Error.Forbidden("ORDER.CLOSED", "No orders today.").ToHttpResult() : null)
 ```
 
 That error gets its problem response, and no handler is asked about it.
 
 Of several of your rules, one for the very type of the error wins on any level. Among the others, the endpoint goes before its groups and the groups
 before the application. On one level the most derived type goes first, and of two calls for one type the last. `CustomizeProblem` applies all
-of them, the strongest one last, and after `WriteTo`.
+of them, the strongest one last, and after `WriteDetails`.
 
 An `OnError` for a kind also answers the errors that define their own output. An error with a `PublicError` is hidden from rules for its kind;
 only one for its very type applies. A public error may have a `PublicError` of its own; a chain of more than 16 throws. `ProducesError` does
@@ -266,13 +304,14 @@ not know the public error, so announce that one, or the original when it has a `
 The library logs an error that an `OnError` handler answered only when the response hides something: one with a `PublicError` at
 `Information`, one whose own status is a 5xx at `Error`.
 
-[samples/Shop](https://github.com/Lukdrasil/Outcome/tree/main/samples/Shop) is a small application with most of this.
+[samples/Shop.Domain](https://github.com/Lukdrasil/Outcome/tree/main/samples/Shop.Domain) and [samples/Shop](https://github.com/Lukdrasil/Outcome/tree/main/samples/Shop)
+are a small application with most of this. The domain references only the core, the host the extension.
 
 ## Good to know
 
-- `Result`, `Result<T>` and `Error` are all `IResult`, so a handler that returns `IResult` can return any of them.
-- The package references the ASP.NET Core shared framework, as `Lukdrasil.Result` did. A container that runs your app needs the `aspnet`
-  image, not `runtime`, and Blazor WebAssembly cannot use the package.
+- `Result`, `Result<T>` and `Error` are not `IResult`. A handler declared to return `IResult` returns `ToHttpResult()`.
+- `Lukdrasil.Outcome.AspNetCore` references the ASP.NET Core shared framework, as `Lukdrasil.Result` did. A container that runs your host
+  needs the `aspnet` image, not `runtime`. The core references no framework beyond .NET.
 - The `default` response in OpenAPI is listed as `application/json`. The real one is `application/problem+json`, as ASP.NET Core does not let a
   library set it for that response only.
 - A failure that is not an error, such as a list of refused rows, does not fit a result. Use a union of your own: `union Import(Report, Refusals);`.
@@ -284,14 +323,19 @@ The library logs an error that an `OnError` handler answered only when the respo
 
 ## Native AOT
 
-The package is trimming and AOT compatible. In a `PublishAot` application:
+Both packages are trimming and AOT compatible. In a `PublishAot` application:
 
 - let the JSON options write problem details in one of two ways. Without either the first request fails and says so.
   - call `builder.Services.AddProblemDetails()`. It adds the `traceId` and runs `CustomizeProblemDetails`, and ASP.NET writes the problem.
   - put `ProblemDetails` and `HttpValidationProblemDetails` in your `JsonSerializerContext` and leave out `AddProblemDetails()`. The
     library then writes the problem itself, in about half the time and memory. [ADR 0001](https://github.com/Lukdrasil/Outcome/blob/main/docs/adr/0001-the-library-writes-the-problem-json.md)
     lists the JSON settings that still leave it to ASP.NET.
-- put the values your endpoints return, and the types of the data you add to problems with `With`, `WriteTo` or `CustomizeProblem`, in
+- put each result type that an endpoint of a `WithOutcome()` group declares in your `JsonSerializerContext`:
+  `[JsonSerializable(typeof(Result<User>))]`, `[JsonSerializable(typeof(Result))]`, `[JsonSerializable(typeof(Result<Created<User>>))]`, and
+  the error type of an endpoint declared to return an error. The generated endpoint code asks for these when it builds the endpoint, although
+  the library writes the answer. Without the line, building the endpoints fails, and the message names the line to add. An endpoint that
+  returns `ToHttpResult()` needs no line.
+- put the values your endpoints return, and the types of the data you add to problems with `With`, `WriteDetails` or `CustomizeProblem`, in
   your `JsonSerializerContext`. `string` and `int` need nothing, other types such as `double` or `DateTimeOffset` do.
 - serializing an error to JSON needs `Error`, its derived type, for example `NotFoundError`, and the types of its data in your context.
 
@@ -300,3 +344,5 @@ The package is trimming and AOT compatible. In a `PublishAot` application:
 ## Migrating from Lukdrasil.Error, Lukdrasil.Result and Lukdrasil.Validation
 
 See [MIGRATION.md](https://github.com/Lukdrasil/Outcome/blob/main/MIGRATION.md). A script does the mechanical part.
+
+Coming from 0.0.1, see [From 0.0.1 to 0.1.0](https://github.com/Lukdrasil/Outcome/blob/main/MIGRATION.md#from-001-to-010).
