@@ -19,7 +19,7 @@ public sealed class ResultHttpResult<T> : IResult, IEndpointMetadataProvider
 
     /// <inheritdoc/>
     public Task ExecuteAsync(HttpContext httpContext) => _result.TryGetValue(out T? value, out Error? error)
-        ? HttpAnswer.WriteValueAsync(value, httpContext)
+        ? HttpAnswer.WriteValueAsync(value, null, httpContext)
         : HttpAnswer.WriteErrorAsync(error, httpContext);
 
     static void IEndpointMetadataProvider.PopulateMetadata(MethodInfo method, EndpointBuilder builder) =>

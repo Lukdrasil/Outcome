@@ -24,19 +24,19 @@ internal static class EndpointDescription
     public static void Describe<T>(MethodInfo method, EndpointBuilder endpoint) => Describe(typeof(T), method, endpoint);
 
     /// <inheritdoc cref="Describe{T}"/>
-    public static void Describe(Type value, MethodInfo method, EndpointBuilder endpoint)
+    public static void Describe(Type valueType, MethodInfo method, EndpointBuilder endpoint)
     {
-        if (value == typeof(Unit))
+        if (valueType == typeof(Unit))
         {
             endpoint.Metadata.Add(new ProducesResponseTypeMetadata(StatusCodes.Status204NoContent, typeof(void)));
         }
-        else if (typeof(IEndpointMetadataProvider).IsAssignableFrom(value) && !value.IsInterface)
+        else if (typeof(IEndpointMetadataProvider).IsAssignableFrom(valueType) && !valueType.IsInterface)
         {
-            PopulateFrom(value, method, endpoint);
+            PopulateFrom(valueType, method, endpoint);
         }
-        else if (!typeof(IResult).IsAssignableFrom(value))
+        else if (!typeof(IResult).IsAssignableFrom(valueType))
         {
-            endpoint.Metadata.Add(new ProducesResponseTypeMetadata(StatusCodes.Status200OK, value, ["application/json"]));
+            endpoint.Metadata.Add(new ProducesResponseTypeMetadata(StatusCodes.Status200OK, valueType, ["application/json"]));
         }
 
         DescribeProblem(endpoint);

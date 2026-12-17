@@ -18,21 +18,16 @@ internal static partial class HttpAnswer
     // Marks the request while the answer of a handler is written.
     private static readonly object _answeredByHandler = new();
 
-    public static Task WriteValueAsync<T>(T value, HttpContext httpContext) => value switch
+    /// <summary>Writes a value. <paramref name="declared"/>: of the declared type of a value the endpoint filter got as an object; null
+    /// when the JSON metadata of <typeparamref name="T"/> decides, or when the declared type is <see cref="Unit"/> or an
+    /// <see cref="IResult"/>.</summary>
+    public static Task WriteValueAsync<T>(T value, JsonTypeInfo? declared, HttpContext httpContext) => value switch
     {
         // Null is a success of a Result<string?>: the optional value is absent.
         Unit or null => TypedResults.NoContent().ExecuteAsync(httpContext),
         IResult result => result.ExecuteAsync(httpContext),
+        _ when declared is not null => WriteJsonAsync(value, declared, httpContext),
         _ => WriteJsonAsync(value, httpContext),
-    };
-
-    /// <summary>Writes a value the endpoint filter got as an object. <paramref name="declared"/>: of the declared type of the value; null
-    /// when that is <see cref="Unit"/> or an <see cref="IResult"/>.</summary>
-    public static Task WriteValueAsync(object? value, JsonTypeInfo? declared, HttpContext httpContext) => value switch
-    {
-        Unit or null => TypedResults.NoContent().ExecuteAsync(httpContext),
-        IResult result => result.ExecuteAsync(httpContext),
-        _ => WriteJsonAsync(value, declared!, httpContext),
     };
 
     // As Ok<T> writes the value, without its two log lines.

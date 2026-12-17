@@ -17,23 +17,30 @@ internal static class OutcomeEndpoint
 {
     public static void Answer(EndpointBuilder endpoint)
     {
-        if (Handler(endpoint) is not { } method || ResultType(method.ReturnType) is not { } declared)
+        if (Declared(endpoint) is not { } declared)
         {
             return;
         }
 
-        CheckJson(declared, endpoint);
-        Describe(declared, method, endpoint);
-        Type? valueType = ValueType(declared);
+        CheckJson(declared.Result, endpoint);
+        if (declared.Value is { } valueType)
+        {
+            EndpointDescription.Describe(valueType, declared.Handler, endpoint);
+        }
+        else
+        {
+            EndpointDescription.DescribeProblem(endpoint);
+        }
+
         endpoint.FilterFactories.Add((context, next) =>
         {
             // Looked up once for the endpoint, as the value is written for every request.
-            JsonTypeInfo? value = valueType is null || valueType == typeof(Unit) || typeof(IResult).IsAssignableFrom(valueType)
+            JsonTypeInfo? valueInfo = declared.Value is null || declared.Value == typeof(Unit) || typeof(IResult).IsAssignableFrom(declared.Value)
                 ? null
-                : context.ApplicationServices.GetRequiredService<IOptions<HttpJsonOptions>>().Value.SerializerOptions.GetTypeInfo(valueType);
+                : context.ApplicationServices.GetRequiredService<IOptions<HttpJsonOptions>>().Value.SerializerOptions.GetTypeInfo(declared.Value);
             return async invocation => await next(invocation).ConfigureAwait(false) switch
             {
-                IOutcome outcome => new FilteredAnswer(outcome, value),
+                IOutcome outcome => new FilteredAnswer(outcome, valueInfo),
                 Error error => error.ToHttpResult(),
                 var other => other,
             };
@@ -44,53 +51,42 @@ internal static class OutcomeEndpoint
     // conventions, so this runs as the last one.
     public static void RemoveResultAsBody(EndpointBuilder endpoint)
     {
-        if (Handler(endpoint) is not { } method || ResultType(method.ReturnType) is not { } declared)
+        if (Declared(endpoint) is not { } declared)
         {
             return;
         }
 
         for (int i = endpoint.Metadata.Count - 1; i >= 0; i--)
         {
-            if (endpoint.Metadata[i] is IProducesResponseTypeMetadata produces && produces.Type == declared)
+            if (endpoint.Metadata[i] is IProducesResponseTypeMetadata produces && produces.Type == declared.Result)
             {
                 endpoint.Metadata.RemoveAt(i);
             }
         }
     }
 
-    private static MethodInfo? Handler(EndpointBuilder endpoint) => endpoint.Metadata.OfType<MethodInfo>().FirstOrDefault();
-
-    // Result, Result<T> or an error, also of a Task or a ValueTask.
-    private static Type? ResultType(Type returned)
+    // The result the handler of the endpoint declares: Result, Result<T> or an error, also of a Task or a ValueTask. Null for anything else.
+    private static Declaration? Declared(EndpointBuilder endpoint)
     {
+        if (endpoint.Metadata.OfType<MethodInfo>().FirstOrDefault() is not { } handler)
+        {
+            return null;
+        }
+
+        Type returned = handler.ReturnType;
         if (returned.IsGenericType && returned.GetGenericTypeDefinition() is { } awaited && (awaited == typeof(Task<>) || awaited == typeof(ValueTask<>)))
         {
             returned = returned.GetGenericArguments()[0];
         }
 
-        return returned == typeof(Result) || (returned.IsGenericType && returned.GetGenericTypeDefinition() == typeof(Result<>))
-            || typeof(Error).IsAssignableFrom(returned)
-            ? returned
+        return returned == typeof(Result) ? new(handler, returned, typeof(Unit))
+            : returned.IsGenericType && returned.GetGenericTypeDefinition() == typeof(Result<>) ? new(handler, returned, returned.GetGenericArguments()[0])
+            : typeof(Error).IsAssignableFrom(returned) ? new(handler, returned, null)
             : null;
     }
 
-    // Null for an error, which has no value.
-    private static Type? ValueType(Type declared) =>
-        declared == typeof(Result) ? typeof(Unit)
-        : declared.IsGenericType && declared.GetGenericTypeDefinition() == typeof(Result<>) ? declared.GetGenericArguments()[0]
-        : null;
-
-    private static void Describe(Type declared, MethodInfo method, EndpointBuilder endpoint)
-    {
-        if (ValueType(declared) is { } value)
-        {
-            EndpointDescription.Describe(value, method, endpoint);
-        }
-        else
-        {
-            EndpointDescription.DescribeProblem(endpoint);
-        }
-    }
+    // Value: the type of the value, Unit for Result, null for an error.
+    private readonly record struct Declaration(MethodInfo Handler, Type Result, Type? Value);
 
     // Under native AOT the generated endpoint code asks the JSON options for the declared type when it is built, although the filter
     // answers. It would fail there without saying what to do.
