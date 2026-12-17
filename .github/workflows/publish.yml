@@ -1,7 +1,7 @@
 name: Publish NuGet package
 
 # Pushing a tag publishes, and the tag is the version: v0.0.1 publishes 0.0.1.
-# A manual run only builds the package and keeps it as an artifact.
+# A manual run only builds the packages and keeps them as an artifact.
 #
 # nuget.org needs a Trusted Publishing policy for this repository and this file,
 # and the repository variable NUGET_USER with the nuget.org profile name.
@@ -30,6 +30,7 @@ jobs:
       - run: dotnet build -c Release
       - run: dotnet test -c Release --no-build
       - run: dotnet pack src/Lukdrasil.Outcome -c Release --no-build
+      - run: dotnet pack src/Lukdrasil.Outcome.AspNetCore -c Release --no-build
       - uses: actions/upload-artifact@v7
         with:
           name: nuget-package
