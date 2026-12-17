@@ -1,0 +1,4 @@
+<Project>
+  <!-- A probe is no test project: it takes the repository settings, not the test packages of tests/Directory.Build.props. -->
+  <Import Project="$([MSBuild]::GetPathOfFileAbove('Directory.Build.props', '$(MSBuildThisFileDirectory)../../'))" />
+</Project>

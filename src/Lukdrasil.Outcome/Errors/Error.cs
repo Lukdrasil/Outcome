@@ -1,14 +1,8 @@
 using System.Collections.ObjectModel;
 using System.ComponentModel;
-using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.Json.Serialization;
-
-using Microsoft.AspNetCore.Builder;
-using Microsoft.AspNetCore.Http;
-using Microsoft.AspNetCore.Http.Metadata;
-using Microsoft.AspNetCore.Mvc;
 
 namespace Lukdrasil.Outcome;
 
@@ -25,7 +19,7 @@ namespace Lukdrasil.Outcome;
 /// <param name="Description">Human-readable description.</param>
 [Union]
 [JsonConverter(typeof(ErrorConverter))]
-public closed record Error(string Code, string Description) : IResult, IEndpointMetadataProvider, Error.IUnionMembers
+public closed record Error(string Code, string Description) : Error.IUnionMembers
 {
     // The error of default(Result): a result nobody assigned must never read as a success.
     internal static readonly Error Uninitialized =
@@ -42,18 +36,19 @@ public closed record Error(string Code, string Description) : IResult, IEndpoint
     protected internal virtual Error PublicError => this;
 
     /// <summary>
-    /// Adds data of this error to its response. Not called for a 5xx, which tells the client the code only. The status cannot be changed here:
-    /// use <see cref="ErrorStatusAttribute"/>.
+    /// Adds data of this error to its response, after the data of <see cref="With"/> and before a customization of the problem. Not called for
+    /// a 5xx, which tells the client the code only.
     /// </summary>
-    /// <example><code>protected override void WriteTo(ProblemDetails problem) => problem.Extensions["limit"] = Limit;</code></example>
-    protected internal virtual void WriteTo(ProblemDetails problem)
+    /// <param name="details">The data of the response. A name of a member of the response, for example <c>status</c>, is refused.</param>
+    /// <example><code>protected override void WriteDetails(IDictionary&lt;string, object?&gt; details) => details["limit"] = Limit;</code></example>
+    protected internal virtual void WriteDetails(IDictionary<string, object?> details)
     {
     }
 
     /// <summary>Adds data for the client. The response carries it under this name.</summary>
     /// <exception cref="ArgumentException">The problem response has a member of that name in any case, for example <c>status</c> or <c>Status</c>.</exception>
     /// <example><code>return Error.RateLimited("ORDER.QUOTA", "Too many pieces.").With("limit", 10);</code></example>
-    public Error With(string name, object? value) => ProblemResponse.IsMember(name)
+    public Error With(string name, object? value) => ProblemMembers.Contains(name)
         ? throw new ArgumentException($"'{name}' is a member of the problem response. Use another name.", nameof(name))
         : this with { Details = new Dictionary<string, object?>(Details, StringComparer.Ordinal) { [name] = value }.AsReadOnly() };
 
@@ -189,10 +184,6 @@ public closed record Error(string Code, string Description) : IResult, IEndpoint
 
         return true;
     }
-
-    Task IResult.ExecuteAsync(HttpContext httpContext) => HttpAnswer.WriteErrorAsync(this, httpContext);
-
-    static void IEndpointMetadataProvider.PopulateMetadata(MethodInfo method, EndpointBuilder builder) => EndpointDescription.DescribeProblem(builder);
 
     object? IUnionMembers.Value => this;
 

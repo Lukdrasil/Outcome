@@ -1,0 +1,19 @@
+{
+  "name": "lukdrasil-outcome",
+  "description": "The agent skill of Lukdrasil.Outcome, a .NET library for results and errors.",
+  "owner": {
+    "name": "Lukdrasil"
+  },
+  "plugins": [
+    {
+      "name": "lukdrasil-outcome",
+      "source": "./",
+      "description": "A skill for agents writing C# with Lukdrasil.Outcome: errors, results, validation and HTTP answers in minimal APIs.",
+      "repository": "https://github.com/Lukdrasil/Outcome",
+      "license": "MIT",
+      "skills": [
+        "./skills/lukdrasil-outcome"
+      ]
+    }
+  ]
+}

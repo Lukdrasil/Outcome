@@ -1,7 +1,5 @@
 using System.ComponentModel;
 
-using Microsoft.AspNetCore.Http.HttpResults;
-
 namespace Lukdrasil.Outcome;
 
 /// <summary>The steps of a result on a result that is still being computed, so a chain needs a single <see langword="await"/>.</summary>
@@ -151,10 +149,6 @@ public static class ResultTaskExtensions
 
         /// <inheritdoc cref="Result{T}.WithoutValue"/>
         public async Task<Result> WithoutValueAsync() => (await task.ConfigureAwait(false)).WithoutValue();
-
-        /// <inheritdoc cref="CreatedAtExtensions.CreatedAt{T}(Result{T}, Func{T, string})"/>
-        public async Task<Result<Created<T>>> CreatedAtAsync(Func<T, string> address) =>
-            (await task.ConfigureAwait(false)).CreatedAt(address);
 
         /// <summary>The <c>select</c> of a query expression.</summary>
         [EditorBrowsable(EditorBrowsableState.Never)]

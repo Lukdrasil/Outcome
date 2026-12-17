@@ -1,12 +1,7 @@
 using System.ComponentModel;
 using System.Diagnostics.CodeAnalysis;
-using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Text.Json.Serialization;
-
-using Microsoft.AspNetCore.Builder;
-using Microsoft.AspNetCore.Http;
-using Microsoft.AspNetCore.Http.Metadata;
 
 namespace Lukdrasil.Outcome;
 
@@ -17,8 +12,11 @@ namespace Lukdrasil.Outcome;
 /// </remarks>
 [Union]
 [JsonConverter(typeof(NotSerializableConverter))]
-public readonly record struct Result : IResult, IEndpointMetadataProvider, Result.IUnionMembers
+public readonly record struct Result : IOutcome, Result.IUnionMembers
 {
+    // The value of a success read as an object: boxed once, not for every success.
+    private static readonly object _unit = default(Unit);
+
     private readonly bool _isSuccess;
     private readonly Error? _error;
 
@@ -307,13 +305,11 @@ public readonly record struct Result : IResult, IEndpointMetadataProvider, Resul
     /// <inheritdoc/>
     public override string ToString() => _isSuccess ? "Success" : $"Failure({ErrorOrDefault})";
 
-    Task IResult.ExecuteAsync(HttpContext httpContext) =>
-        _isSuccess ? HttpAnswer.WriteValueAsync(default(Unit), httpContext) : HttpAnswer.WriteErrorAsync(ErrorOrDefault, httpContext);
+    object? IOutcome.Value => _unit;
 
-    static void IEndpointMetadataProvider.PopulateMetadata(MethodInfo method, EndpointBuilder builder) =>
-        EndpointDescription.Describe<Unit>(method, builder);
+    Error IOutcome.Error => ErrorOrDefault;
 
-    object? IUnionMembers.Value => _isSuccess ? default(Unit) : ErrorOrDefault;
+    object? IUnionMembers.Value => _isSuccess ? _unit : ErrorOrDefault;
 
     bool IUnionMembers.TryGetValue(out Unit value)
     {

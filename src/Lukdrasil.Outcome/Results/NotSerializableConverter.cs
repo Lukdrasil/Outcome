@@ -4,8 +4,8 @@ using System.Text.Json.Serialization;
 
 namespace Lukdrasil.Outcome;
 
-// A result is control flow, not a contract. An endpoint that returns one never gets here; a result inside another object or
-// a message would, and its shape would mean nothing to the reader.
+// A result is control flow, not a contract. An endpoint with WithOutcome() or ToHttpResult() never gets here; a result inside another
+// object or a message would, and its shape would mean nothing to the reader.
 /// <summary>Throws for a result: it is not serializable. Public for the JSON source generator.</summary>
 [EditorBrowsable(EditorBrowsableState.Never)]
 public sealed class NotSerializableConverter : JsonConverter<object>
@@ -22,5 +22,6 @@ public sealed class NotSerializableConverter : JsonConverter<object>
         throw Unsupported(value.GetType());
 
     private static NotSupportedException Unsupported(Type type) => new(
-        $"'{type}' is not serializable. Return it from an endpoint as it is; anywhere else, serialize the value or the error.");
+        $"'{type}' is not serializable. Return it from an endpoint of a group with WithOutcome(), or answer with ToHttpResult(); "
+        + "anywhere else, serialize the value or the error.");
 }

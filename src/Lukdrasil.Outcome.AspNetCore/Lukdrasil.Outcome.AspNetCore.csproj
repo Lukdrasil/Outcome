@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <Description>Answers minimal API endpoints with the results of Lukdrasil.Outcome: the value, 204 without one, or the problem details of the error, described to OpenAPI.</Description>
+    <IsAotCompatible>true</IsAotCompatible>
+    <RootNamespace>Lukdrasil.Outcome</RootNamespace>
+    <PackageTags>result;error;union;minimal-api;problem-details;openapi;aspnetcore</PackageTags>
+  </PropertyGroup>
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <ProjectReference Include="..\Lukdrasil.Outcome\Lukdrasil.Outcome.csproj" />
+  </ItemGroup>
+  <!-- The extension reads internals of the core, so it takes exactly the core it was built with. -->
+  <Target Name="DependOnTheExactCore" AfterTargets="_GetProjectReferenceVersions">
+    <ItemGroup>
+      <_ProjectReferencesWithVersions Update="@(_ProjectReferencesWithVersions)" ProjectVersion="[%(ProjectVersion)]" />
+    </ItemGroup>
+  </Target>
+</Project>

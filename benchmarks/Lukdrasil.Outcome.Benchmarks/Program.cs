@@ -3,6 +3,9 @@ using BenchmarkDotNet.Jobs;
 using BenchmarkDotNet.Running;
 
 // --baseline <Lukdrasil.Outcome.csproj of an older version> runs every benchmark against that version as well, for a before and after comparison.
+// Against 0.0.1:
+//   git worktree add ../outcome-0.0.1 187d95e
+//   dotnet run -c Release --project benchmarks/Lukdrasil.Outcome.Benchmarks -- --baseline ../outcome-0.0.1/src/Lukdrasil.Outcome/Lukdrasil.Outcome.csproj --job short --filter '*Http*'
 IConfig? config = null;
 if (Take("--baseline") is { } baseline)
 {

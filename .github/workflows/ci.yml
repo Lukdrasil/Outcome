@@ -18,6 +18,15 @@ jobs:
           dotnet-version: 11.0.x
       - run: dotnet build -c Release
       - run: dotnet test -c Release --no-build
+      - name: Pack, and check that the core brings no ASP.NET Core and the extension takes exactly its core
+        run: |
+          dotnet pack src/Lukdrasil.Outcome -c Release --no-build
+          dotnet pack src/Lukdrasil.Outcome.AspNetCore -c Release --no-build
+          core=$(unzip -p artifacts/Lukdrasil.Outcome.[0-9]*.nupkg Lukdrasil.Outcome.nuspec)
+          extension=$(unzip -p artifacts/Lukdrasil.Outcome.AspNetCore.[0-9]*.nupkg Lukdrasil.Outcome.AspNetCore.nuspec)
+          version=$(sed -n 's:.*<version>\(.*\)</version>.*:\1:p' <<< "$core")
+          ! grep -q frameworkReferences <<< "$core" || { echo "The core package references a framework:"; echo "$core"; exit 1; }
+          grep -q "<dependency id=\"Lukdrasil.Outcome\" version=\"\[$version\]\"" <<< "$extension" || { echo "The extension does not depend on exactly the core $version:"; echo "$extension"; exit 1; }
       - name: Answer requests from the native AOT sample, with and without the problem details service
         run: |
           dotnet publish samples/Aot -c Release -r linux-x64 -o aot
@@ -32,6 +41,8 @@ jobs:
             check GET /users/9 404 '"title":"USER.NOT_FOUND"'
             check POST /users 422 '"errorCodes":{"name":\["NAME.EMPTY"\]}' '{"name":""}'
             check GET /limit 429 '"limit":5'
+            check GET /answers/1 200 '"name":"Ada"'
+            check GET /answers/9 404 '"title":"USER.NOT_FOUND"'
             kill $!
             wait $! || true
           done
