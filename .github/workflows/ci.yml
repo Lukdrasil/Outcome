@@ -41,6 +41,8 @@ jobs:
             check GET /users/9 404 '"title":"USER.NOT_FOUND"'
             check POST /users 422 '"errorCodes":{"name":\["NAME.EMPTY"\]}' '{"name":""}'
             check GET /limit 429 '"limit":5'
+            check GET /answers/1 200 '"name":"Ada"'
+            check GET /answers/9 404 '"title":"USER.NOT_FOUND"'
             kill $!
             wait $! || true
           done

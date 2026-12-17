@@ -40,6 +40,8 @@ api.MapDelete("/users/{id:int}", (int id) => users.Remove(id) ? Result.Success()
 
 api.MapGet("/limit", () => Result.Failure(Error.RateLimited("LIMIT", "Too many requests.").With("limit", 5)));
 
+app.MapGet("/answers/{id:int}", IResult (int id) => users.GetValueOrDefault(id).ToResult(Error.NotFound("USER.NOT_FOUND", "No such user.")).ToHttpResult());
+
 app.Run();
 
 static Result<string> NameOf(NewUser request) =>
