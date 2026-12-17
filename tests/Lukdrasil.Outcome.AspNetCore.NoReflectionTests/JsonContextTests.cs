@@ -38,6 +38,17 @@ public sealed class JsonContextTests
     }
 
     [Fact]
+    public void The_line_names_built_in_types_by_their_csharp_keyword()
+    {
+        WebApplication app = App(WithoutResults.Default);
+        app.MapGroup("").WithOutcome().MapGet("/x", Result<IReadOnlyDictionary<string, int?[]>> () => new Dictionary<string, int?[]>());
+
+        InvalidOperationException error = Assert.Throws<InvalidOperationException>(() => Build(app));
+
+        Assert.Contains("[JsonSerializable(typeof(Result<IReadOnlyDictionary<string, int?[]>>))]", error.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void With_the_line_the_endpoint_is_built()
     {
         WebApplication app = App(WithResults.Default);

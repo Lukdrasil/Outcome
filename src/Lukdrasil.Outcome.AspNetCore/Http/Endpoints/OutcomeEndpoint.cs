@@ -108,6 +108,21 @@ internal static class OutcomeEndpoint
 
     private static string CSharpName(Type type)
     {
+        if (Keyword(type) is { } keyword)
+        {
+            return keyword;
+        }
+
+        if (Nullable.GetUnderlyingType(type) is { } underlying)
+        {
+            return $"{CSharpName(underlying)}?";
+        }
+
+        if (type.IsArray)
+        {
+            return $"{CSharpName(type.GetElementType()!)}[{new string(',', type.GetArrayRank() - 1)}]";
+        }
+
         string name = type.Name;
         int tick = name.IndexOf('`', StringComparison.Ordinal);
         if (tick > 0)
@@ -117,4 +132,24 @@ internal static class OutcomeEndpoint
 
         return type.IsNested ? $"{CSharpName(type.DeclaringType!)}.{name}" : name;
     }
+
+    private static string? Keyword(Type type) =>
+        type == typeof(string) ? "string"
+        : type == typeof(object) ? "object"
+        : type == typeof(bool) ? "bool"
+        : type == typeof(char) ? "char"
+        : type == typeof(byte) ? "byte"
+        : type == typeof(sbyte) ? "sbyte"
+        : type == typeof(short) ? "short"
+        : type == typeof(ushort) ? "ushort"
+        : type == typeof(int) ? "int"
+        : type == typeof(uint) ? "uint"
+        : type == typeof(long) ? "long"
+        : type == typeof(ulong) ? "ulong"
+        : type == typeof(nint) ? "nint"
+        : type == typeof(nuint) ? "nuint"
+        : type == typeof(float) ? "float"
+        : type == typeof(double) ? "double"
+        : type == typeof(decimal) ? "decimal"
+        : null;
 }
