@@ -1,0 +1,9 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <!-- As under native AOT: JSON knows only the types of a JsonSerializerContext. Read once per process, so these tests have their own. -->
+    <JsonSerializerIsReflectionEnabledByDefault>false</JsonSerializerIsReflectionEnabledByDefault>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Lukdrasil.Outcome\Lukdrasil.Outcome.csproj" />
+  </ItemGroup>
+</Project>

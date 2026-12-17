@@ -17,7 +17,7 @@ namespace Lukdrasil.Outcome;
 /// </remarks>
 [Union]
 [JsonConverter(typeof(NotSerializableConverter))]
-public readonly record struct Result : IResult, IEndpointMetadataProvider, Result.IUnionMembers
+public readonly record struct Result : IResult, IEndpointMetadataProvider, IOutcome, Result.IUnionMembers
 {
     private readonly bool _isSuccess;
     private readonly Error? _error;
@@ -312,6 +312,10 @@ public readonly record struct Result : IResult, IEndpointMetadataProvider, Resul
 
     static void IEndpointMetadataProvider.PopulateMetadata(MethodInfo method, EndpointBuilder builder) =>
         EndpointDescription.Describe<Unit>(method, builder);
+
+    object? IOutcome.Value => default(Unit);
+
+    Error IOutcome.Error => ErrorOrDefault;
 
     object? IUnionMembers.Value => _isSuccess ? default(Unit) : ErrorOrDefault;
 

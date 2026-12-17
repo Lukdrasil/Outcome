@@ -21,19 +21,22 @@ internal static class EndpointDescription
         typeof(EndpointDescription).GetMethod(nameof(Populate), BindingFlags.NonPublic | BindingFlags.Static)!;
 
     /// <summary>Describes the success response to OpenAPI, and says that any other response is a problem.</summary>
-    public static void Describe<T>(MethodInfo method, EndpointBuilder endpoint)
+    public static void Describe<T>(MethodInfo method, EndpointBuilder endpoint) => Describe(typeof(T), method, endpoint);
+
+    /// <inheritdoc cref="Describe{T}"/>
+    public static void Describe(Type value, MethodInfo method, EndpointBuilder endpoint)
     {
-        if (typeof(T) == typeof(Unit))
+        if (value == typeof(Unit))
         {
             endpoint.Metadata.Add(new ProducesResponseTypeMetadata(StatusCodes.Status204NoContent, typeof(void)));
         }
-        else if (typeof(IEndpointMetadataProvider).IsAssignableFrom(typeof(T)) && !typeof(T).IsInterface)
+        else if (typeof(IEndpointMetadataProvider).IsAssignableFrom(value) && !value.IsInterface)
         {
-            PopulateFrom(typeof(T), method, endpoint);
+            PopulateFrom(value, method, endpoint);
         }
-        else if (!typeof(IResult).IsAssignableFrom(typeof(T)))
+        else if (!typeof(IResult).IsAssignableFrom(value))
         {
-            endpoint.Metadata.Add(new ProducesResponseTypeMetadata(StatusCodes.Status200OK, typeof(T), ["application/json"]));
+            endpoint.Metadata.Add(new ProducesResponseTypeMetadata(StatusCodes.Status200OK, value, ["application/json"]));
         }
 
         DescribeProblem(endpoint);

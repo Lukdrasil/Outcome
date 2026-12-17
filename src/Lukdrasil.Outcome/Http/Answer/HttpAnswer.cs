@@ -26,6 +26,15 @@ internal static partial class HttpAnswer
         _ => WriteJsonAsync(value, httpContext),
     };
 
+    /// <summary>Writes a value the endpoint filter got as an object. <paramref name="declared"/>: of the declared type of the value; null
+    /// when that is <see cref="Unit"/> or an <see cref="IResult"/>.</summary>
+    public static Task WriteValueAsync(object? value, JsonTypeInfo? declared, HttpContext httpContext) => value switch
+    {
+        Unit or null => TypedResults.NoContent().ExecuteAsync(httpContext),
+        IResult result => result.ExecuteAsync(httpContext),
+        _ => WriteJsonAsync(value, declared!, httpContext),
+    };
+
     // As Ok<T> writes the value, without its two log lines.
     private static Task WriteJsonAsync<T>(T value, HttpContext httpContext)
     {
@@ -34,15 +43,27 @@ internal static partial class HttpAnswer
             return TypedResults.Ok(value).ExecuteAsync(httpContext);
         }
 
-        // The declared type decides, unless the value is of another type and the declared one says nothing about its derived types. Then
-        // the value is written as object, which ASP.NET does to stay clear of source generators.
         HttpResponse response = httpContext.Response;
         response.StatusCode = StatusCodes.Status200OK;
         JsonTypeInfo<T> type = Metadata<T>.Of(options);
-        return !typeof(T).IsValueType && !typeof(T).IsSealed && value!.GetType() != typeof(T) && type.PolymorphismOptions is null
-            ? response.WriteAsJsonAsync<object>(value, Metadata<object>.Of(options))
+        return WritesAsObject(type, value!)
+            ? response.WriteAsJsonAsync<object>(value!, Metadata<object>.Of(options))
             : response.WriteAsJsonAsync(value, type);
     }
+
+    private static Task WriteJsonAsync(object value, JsonTypeInfo declared, HttpContext httpContext)
+    {
+        HttpResponse response = httpContext.Response;
+        response.StatusCode = StatusCodes.Status200OK;
+        return WritesAsObject(declared, value)
+            ? response.WriteAsJsonAsync<object>(value, Metadata<object>.Of(declared.Options))
+            : response.WriteAsJsonAsync(value, declared);
+    }
+
+    // The declared type decides, unless the value is of another type and the declared one says nothing about its derived types. Then
+    // the value is written as object, which ASP.NET does to stay clear of source generators.
+    private static bool WritesAsObject(JsonTypeInfo declared, object value) =>
+        !declared.Type.IsValueType && !declared.Type.IsSealed && value.GetType() != declared.Type && declared.PolymorphismOptions is null;
 
     // Looking the metadata up costs more than writing a small value, so it is kept for each settings.
     private static class Metadata<T>

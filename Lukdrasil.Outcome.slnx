@@ -1,6 +1,7 @@
 <Solution>
   <Project Path="src/Lukdrasil.Outcome/Lukdrasil.Outcome.csproj" />
   <Project Path="tests/Lukdrasil.Outcome.Tests/Lukdrasil.Outcome.Tests.csproj" />
+  <Project Path="tests/Lukdrasil.Outcome.NoReflectionTests/Lukdrasil.Outcome.NoReflectionTests.csproj" />
   <Project Path="samples/Shop/Shop.csproj" />
   <Project Path="samples/Aot/Aot.csproj" />
   <Project Path="benchmarks/Lukdrasil.Outcome.Benchmarks/Lukdrasil.Outcome.Benchmarks.csproj" />

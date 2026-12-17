@@ -18,7 +18,7 @@ namespace Lukdrasil.Outcome;
 /// <typeparam name="T">The type of the value.</typeparam>
 [Union]
 [JsonConverter(typeof(NotSerializableConverter))]
-public readonly record struct Result<T> : IResult, IEndpointMetadataProvider, Result<T>.IUnionMembers
+public readonly record struct Result<T> : IResult, IEndpointMetadataProvider, IOutcome, Result<T>.IUnionMembers
 {
     private readonly bool _isSuccess;
     private readonly T? _value;
@@ -275,6 +275,10 @@ public readonly record struct Result<T> : IResult, IEndpointMetadataProvider, Re
 
     static void IEndpointMetadataProvider.PopulateMetadata(MethodInfo method, EndpointBuilder builder) =>
         EndpointDescription.Describe<T>(method, builder);
+
+    object? IOutcome.Value => _value;
+
+    Error IOutcome.Error => ErrorOrDefault;
 
     object? IUnionMembers.Value => _isSuccess ? _value : ErrorOrDefault;
 
