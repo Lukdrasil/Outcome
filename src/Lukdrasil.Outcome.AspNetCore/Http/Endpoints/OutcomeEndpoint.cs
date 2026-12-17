@@ -1,4 +1,5 @@
 using System.Reflection;
+using System.Runtime.CompilerServices;
 using System.Text.Json;
 using System.Text.Json.Serialization.Metadata;
 
@@ -38,12 +39,15 @@ internal static class OutcomeEndpoint
             JsonTypeInfo? valueInfo = declared.Value is null || declared.Value == typeof(Unit) || typeof(IResult).IsAssignableFrom(declared.Value)
                 ? null
                 : context.ApplicationServices.GetRequiredService<IOptions<HttpJsonOptions>>().Value.SerializerOptions.GetTypeInfo(declared.Value);
-            return async invocation => await next(invocation).ConfigureAwait(false) switch
-            {
-                IOutcome outcome => new FilteredAnswer(outcome, valueInfo),
-                Error error => error.ToHttpResult(),
-                var other => other,
-            };
+            bool noValue = declared.Value == typeof(Unit);
+            return [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder<>))]
+                async ValueTask<object?> (EndpointFilterInvocationContext invocation) => await next(invocation).ConfigureAwait(false) switch
+                {
+                    IOutcome { IsSuccess: true } when noValue => TypedResults.NoContent(),
+                    IOutcome outcome => new FilteredAnswer(outcome, valueInfo),
+                    Error error => error.ToHttpResult(),
+                    var other => other,
+                };
         });
     }
 
