@@ -127,4 +127,6 @@ builder.Services.ConfigureHttpJsonOptions(o => o.SerializerOptions.TypeInfoResol
 - An endpoint declared to return an error type needs that type in the context. An endpoint that returns `ToHttpResult()` needs no line for
   its result.
 - The types of data added with `With`, `WriteDetails` or `CustomizeProblem` go in the context too; `string` and `int` need nothing.
-- Without a result line, building the endpoints fails at startup, with a message that names the line to add.
+- Without a result line, the application starts, but the first request fails with a message that names the line to add, and every
+  request after it answers 500: the endpoints are built at the first request. The message names one missing line. Add it, run again, and
+  repeat until requests succeed.

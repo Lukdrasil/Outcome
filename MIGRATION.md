@@ -216,7 +216,9 @@ says why.
    `Lukdrasil.Outcome.AspNetCore` 0.1.0. It brings the core.
 2. In the host, map every endpoint into one group: `RouteGroupBuilder api = app.MapGroup("").WithOutcome();`, and hand `api` to the modules.
 3. Build, and fix what the compiler reports with the table below.
-4. With Native AOT, start the application. Each missing line of the `JsonSerializerContext` fails with a message that names it.
+4. With Native AOT, start the application and send it a request. A missing line of the `JsonSerializerContext` fails the first request
+   with a message that names it, and every request after it answers 500. The message names one line: add it, publish again, and repeat
+   until requests succeed.
 
 | 0.0.1 | 0.1.0 |
 | --- | --- |
@@ -231,5 +233,5 @@ says why.
 | `WriteTo` that changes `problem.Title`, `Type` or `Instance` | `CustomizeProblem<TError>((error, problem) => problem.Title = ...)` in the error mapping |
 | `ResultTaskExtensions.CreatedAtAsync(task, address)` | `CreatedAtExtensions.CreatedAtAsync(task, address)`, in the extension. Called as `task.CreatedAtAsync(address)`, nothing changes |
 | `[ErrorStatus]`, `ErrorMappingOptions`, `WithErrorMapping`, `ProducesError`, `CreatedAt`, `CreatedAtAsync` in one package | `[ErrorStatus]` in the core, the others in the extension. The namespace stays `Lukdrasil.Outcome` |
-| Native AOT: nothing for the result types an endpoint declares | `[JsonSerializable(typeof(Result<User>))]` for each, `Result`, `Result<Created<User>>` and an error type an endpoint declares included. Without it building the endpoints fails, and the message names the line. An endpoint that returns `ToHttpResult()` needs none |
+| Native AOT: nothing for the result types an endpoint declares | `[JsonSerializable(typeof(Result<User>))]` for each, `Result`, `Result<Created<User>>` and an error type an endpoint declares included. Without it the first request fails, every request answers 500, and the message names the line. An endpoint that returns `ToHttpResult()` needs none |
 | serializing a result: "Return it from an endpoint as it is" | the message names `WithOutcome()` and `ToHttpResult()` |

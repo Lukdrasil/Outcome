@@ -335,8 +335,9 @@ Both packages are trimming and AOT compatible. In a `PublishAot` application:
 - put each result type that an endpoint of a `WithOutcome()` group declares in your `JsonSerializerContext`:
   `[JsonSerializable(typeof(Result<User>))]`, `[JsonSerializable(typeof(Result))]`, `[JsonSerializable(typeof(Result<Created<User>>))]`, and
   the error type of an endpoint declared to return an error. The generated endpoint code asks for these when it builds the endpoint, although
-  the library writes the answer. Without the line, building the endpoints fails, and the message names the line to add. An endpoint that
-  returns `ToHttpResult()` needs no line.
+  the library writes the answer. Without the line the application starts, but the first request fails with a message that names the line
+  to add, and every request after it answers 500, as the endpoints are built at the first request. Each run names one missing line. An
+  endpoint that returns `ToHttpResult()` needs no line.
 - put the values your endpoints return, and the types of the data you add to problems with `With`, `WriteDetails` or `CustomizeProblem`, in
   your `JsonSerializerContext`. `string` and `int` need nothing, other types such as `double` or `DateTimeOffset` do.
 - serializing an error to JSON needs `Error`, its derived type, for example `NotFoundError`, and the types of its data in your context.
