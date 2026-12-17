@@ -19,6 +19,8 @@ dotnet add package Lukdrasil.Outcome.AspNetCore
 The core references no ASP.NET Core, so a project that references only the core cannot name `HttpContext` or `ProblemDetails`. Both
 packages use the namespace `Lukdrasil.Outcome` and share a version: the extension takes exactly its own version of the core.
 
+Coding agents learn the library from the skill [lukdrasil-outcome](https://github.com/Lukdrasil/Outcome/tree/main/skills/lukdrasil-outcome). In Claude Code: `/plugin install lukdrasil-outcome --marketplace Lukdrasil/Outcome`.
+
 ## Quick start
 
 ```csharp
